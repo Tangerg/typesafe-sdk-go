@@ -2,6 +2,7 @@ package typesafe
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 )
@@ -11,9 +12,10 @@ import (
 // an outcome.
 //
 // It is a string for plain text, a map or slice for structured content, and nil
-// for JSON null, which means "undescribed" wherever a description is expected.
-// The alias exists to name that contract in signatures; any JSON-encodable Go
-// value is accepted.
+// for JSON null, which leaves a noul or choice outcome undescribed. State and
+// score levels must be non-null. The alias names this contract in signatures;
+// validation checks the encoded shape. Numbers and booleans are allowed inside
+// objects and arrays, but not as an Entry on their own.
 type Entry = any
 
 // The wire discriminants of the three question and answer types. The service
@@ -26,21 +28,11 @@ const (
 
 // A Question is one of [*NoulQuestion], [*ChoiceQuestion], or [*ScoreQuestion].
 //
-// The set is closed: validate is unexported, so the three types in this package
-// are the only implementations.
+// The set is closed to the three question types in this package.
 type Question interface {
-	// QuestionType reports the wire discriminant: [TypeNoul], [TypeChoice], or
-	// [TypeScore].
+	// QuestionType reports the wire discriminant.
 	QuestionType() string
-
-	// validate reports why the question cannot be sent, naming it as the
-	// request keys it. Each type owns its own rules so that adding a fourth
-	// does not mean editing a switch somewhere else.
-	//
-	// Every implementation answers for a nil receiver first. A typed nil in a
-	// [Questions] map is not the nil interface value, so it reaches here, where
-	// reading a field off it would panic — and were it sent instead, it would
-	// encode as a bare null and come back as a 422 far from the mistake.
+	// validate checks fields already decoded from JSON.
 	validate(name string) error
 }
 
@@ -58,7 +50,7 @@ type Questions map[string]Question
 type NoulQuestion struct {
 	// Instructions is the question. A nil Instructions is sent as null, which
 	// asks the service to judge the state against Criteria alone — so a question
-	// with neither is refused, having said nothing about what to judge.
+	// with neither is refused. Empty text, objects, and arrays also need criteria.
 	Instructions Entry `json:"instructions"`
 	// Criteria optionally describes what the two outcomes mean. A nil Criteria
 	// is omitted.
@@ -74,27 +66,8 @@ type NoulCriteria struct {
 	False Entry `json:"false,omitzero"`
 }
 
-// describes reports whether the criteria say anything about either outcome.
-//
-// Absent, empty, and described-as-null are one state to the service: it refuses
-// a noul whose criteria describe nothing and whose instructions are nil, rather
-// than answering a question nobody asked.
-func (c *NoulCriteria) describes() bool {
-	return c != nil && (c.True != nil || c.False != nil)
-}
-
 // QuestionType returns [TypeNoul].
 func (q *NoulQuestion) QuestionType() string { return TypeNoul }
-
-func (q *NoulQuestion) validate(name string) error {
-	if q == nil {
-		return errorf("question %q is nil", name)
-	}
-	if q.Instructions == nil && !q.Criteria.describes() {
-		return errorf("noul question %q has neither instructions nor criteria; one of them must say what is being asked", name)
-	}
-	return nil
-}
 
 func (q *NoulQuestion) MarshalJSON() ([]byte, error) {
 	type wire NoulQuestion
@@ -102,6 +75,27 @@ func (q *NoulQuestion) MarshalJSON() ([]byte, error) {
 		Type string `json:"type"`
 		*wire
 	}{TypeNoul, (*wire)(q)})
+}
+
+func (q *NoulQuestion) validate(name string) error {
+	size, err := entrySize(q.Instructions)
+	if err != nil {
+		return errorf("question %q instructions: %w", name, err)
+	}
+	if q.Criteria != nil {
+		for _, entry := range []Entry{q.Criteria.True, q.Criteria.False} {
+			if _, err = entrySize(entry); err != nil {
+				return errorf("noul question %q criteria: %w", name, err)
+			}
+		}
+		if q.Criteria.True != nil || q.Criteria.False != nil {
+			return nil
+		}
+	}
+	if size == 0 {
+		return errorf("noul question %q has neither instructions nor criteria; one of them must say what is being asked", name)
+	}
+	return nil
 }
 
 // A ChoiceQuestion selects one of a set of named alternatives. See
@@ -126,20 +120,6 @@ type ChoiceCriteria map[string]Entry
 // QuestionType returns [TypeChoice].
 func (q *ChoiceQuestion) QuestionType() string { return TypeChoice }
 
-func (q *ChoiceQuestion) validate(name string) error {
-	if q == nil {
-		return errorf("question %q is nil", name)
-	}
-	if len(q.Criteria) == 0 {
-		return errorf("choice question %q has no criteria; at least one label is required", name)
-	}
-	if len(q.Criteria) > maxChoiceCriteria {
-		return errorf("choice question %q has %d criteria; at most %d labels are allowed",
-			name, len(q.Criteria), maxChoiceCriteria)
-	}
-	return nil
-}
-
 func (q *ChoiceQuestion) MarshalJSON() ([]byte, error) {
 	type wire ChoiceQuestion
 	return json.Marshal(struct {
@@ -148,17 +128,36 @@ func (q *ChoiceQuestion) MarshalJSON() ([]byte, error) {
 	}{TypeChoice, (*wire)(q)})
 }
 
+func (q *ChoiceQuestion) validate(name string) error {
+	if _, err := entrySize(q.Instructions); err != nil {
+		return errorf("question %q instructions: %w", name, err)
+	}
+	if len(q.Criteria) == 0 {
+		return errorf("choice question %q has no criteria; at least one label is required", name)
+	}
+	if len(q.Criteria) > maxChoiceCriteria {
+		return errorf("choice question %q has %d criteria; at most %d labels are allowed", name, len(q.Criteria), maxChoiceCriteria)
+	}
+	for _, label := range slices.Sorted(maps.Keys(q.Criteria)) {
+		if _, err := entrySize(q.Criteria[label]); err != nil {
+			return errorf("choice question %q criterion %q: %w", name, label, err)
+		}
+	}
+	return nil
+}
+
 // A ScoreQuestion rates the state against an ordered rubric. See [ScoreAnswer].
 type ScoreQuestion struct {
 	// Instructions is the question. A nil Instructions is sent as null.
 	Instructions Entry `json:"instructions"`
-	// Criteria is the rubric, which must describe at least two levels.
+	// Criteria is the rubric, which must describe at least one level.
 	Criteria ScoreCriteria `json:"criteria"`
 }
 
 // ScoreCriteria is a rubric: descriptions of each level in ascending order,
-// scored from zero by position. The service accepts between two and ten levels,
-// and any of them may be nil to leave that level undescribed.
+// scored from zero by position. The service accepts one to ten non-null levels.
+// A single level always scores zero. This follows the running service; the
+// documentation and TypeScript SDK currently require at least two levels.
 //
 //	typesafe.ScoreCriteria{"can wait", "this week", "today", "right now"}
 //
@@ -166,30 +165,16 @@ type ScoreQuestion struct {
 // [ScoreAnswer.Score].
 type ScoreCriteria []Entry
 
-// The sizes the service accepts, checked here so that an oversized question is
-// refused where it is written rather than after a round trip. They are the
-// service's numbers, not this package's: see the primitives documentation at
-// https://docs.typesafe.ai/primitives, and raise them here when it does.
+// These are the live service's limits, checked from both sides in
+// TestLiveDocumentedLimits. In particular, its score minimum differs from prose.
 const (
-	// minScoreCriteria: with one level there is nothing to distinguish.
-	minScoreCriteria  = 2
+	minScoreCriteria  = 1
 	maxScoreCriteria  = 10
 	maxChoiceCriteria = 255
 )
 
 // QuestionType returns [TypeScore].
 func (q *ScoreQuestion) QuestionType() string { return TypeScore }
-
-func (q *ScoreQuestion) validate(name string) error {
-	if q == nil {
-		return errorf("question %q is nil", name)
-	}
-	if len(q.Criteria) < minScoreCriteria || len(q.Criteria) > maxScoreCriteria {
-		return errorf("score question %q has %d criteria; between %d and %d levels are required",
-			name, len(q.Criteria), minScoreCriteria, maxScoreCriteria)
-	}
-	return nil
-}
 
 func (q *ScoreQuestion) MarshalJSON() ([]byte, error) {
 	type wire ScoreQuestion
@@ -199,29 +184,96 @@ func (q *ScoreQuestion) MarshalJSON() ([]byte, error) {
 	}{TypeScore, (*wire)(q)})
 }
 
+func (q *ScoreQuestion) validate(name string) error {
+	if _, err := entrySize(q.Instructions); err != nil {
+		return errorf("question %q instructions: %w", name, err)
+	}
+	if len(q.Criteria) < minScoreCriteria || len(q.Criteria) > maxScoreCriteria {
+		return errorf("score question %q has %d criteria; between %d and %d levels are required", name, len(q.Criteria), minScoreCriteria, maxScoreCriteria)
+	}
+	for level, entry := range q.Criteria {
+		if entry == nil {
+			return errorf("score question %q criterion %d is null; each level needs a description", name, level)
+		}
+		if _, err := entrySize(entry); err != nil {
+			return errorf("score question %q criterion %d: %w", name, level, err)
+		}
+	}
+	return nil
+}
+
 // Validate reports whether the question set can be sent.
 //
-// [Client.SystemOne] calls it before the first attempt, so that a malformed set
-// costs nothing and the error names the offending question. Call it yourself
-// when questions are assembled far from where they are sent.
+// It checks the encoded values using the same rules as [Client.SystemOne].
+// Call it when questions are assembled separately from sending the request.
 func (q Questions) Validate() error {
+	encoded, err := json.Marshal(q)
+	if err != nil {
+		return errorf("encoding questions: %w", err)
+	}
+	var questions wireQuestions
+	if err = decodeJSON(encoded, &questions); err != nil {
+		return errorf("decoding questions: %w", err)
+	}
+	return questions.validate()
+}
+
+// The encoded collection selects concrete question types without encoding any
+// Entry a second time. Each decoded question then owns its own validation.
+type wireQuestions map[string]json.RawMessage
+
+func (q wireQuestions) validate() error {
 	if len(q) == 0 {
 		return errorf("at least one question is required")
 	}
-	// Sorted so that a set with several problems always reports the same one.
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		if name == "" {
-			// The service refuses an unnamed question, and an answer could not
-			// be looked up under a name that is not there anyway.
 			return errorf("a question name is empty")
 		}
-		question := q[name]
-		if question == nil {
+		data := q[name]
+		if string(data) == "null" {
 			return errorf("question %q is nil", name)
+		}
+		var head struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(data, &head); err != nil {
+			return errorf("question %q: %w", name, err)
+		}
+		var question Question
+		switch head.Type {
+		case TypeNoul:
+			question = new(NoulQuestion)
+		case TypeChoice:
+			question = new(ChoiceQuestion)
+		case TypeScore:
+			question = new(ScoreQuestion)
+		default:
+			return errorf("question %q has unrecognized type %q", name, head.Type)
+		}
+		if err := decodeJSON(data, question); err != nil {
+			return errorf("question %q: %w", name, err)
 		}
 		if err := question.validate(name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// A noul needs nonempty instructions or a non-null criterion. Empty criteria
+// descriptions still count; empty instructions do not. Both are service rules.
+func entrySize(entry Entry) (int, error) {
+	switch value := entry.(type) {
+	case nil:
+		return 0, nil
+	case string:
+		return len(value), nil
+	case map[string]any:
+		return len(value), nil
+	case []any:
+		return len(value), nil
+	default:
+		return 0, errors.New("an entry must encode as text, an object, an array, or null")
+	}
 }

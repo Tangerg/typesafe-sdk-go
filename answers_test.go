@@ -135,7 +135,7 @@ func TestAnswersAccessorErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("Score on a choice answer succeeded")
 	}
-	if !strings.Contains(err.Error(), "want a score answer, got choice") {
+	if !strings.Contains(err.Error(), "want a score answer, got *typesafe.ChoiceAnswer") {
 		t.Errorf("error = %q", err)
 	}
 }
@@ -217,7 +217,7 @@ func TestAnswersRoundTrip(t *testing.T) {
 }
 
 func TestUnknownAnswerWithoutRawRefusesToEncode(t *testing.T) {
-	_, err := json.Marshal(typesafe.Answers{"q": &typesafe.UnknownAnswer{Type: "quantum"}})
+	_, err := json.Marshal(typesafe.Answers{"q": &typesafe.UnknownAnswer{}})
 	if err == nil {
 		t.Fatal("encoding an UnknownAnswer with no raw JSON succeeded, want an error")
 	}
@@ -234,7 +234,7 @@ func TestAnswerType(t *testing.T) {
 		{&typesafe.NoulAnswer{}, typesafe.TypeNoul},
 		{&typesafe.ChoiceAnswer{}, typesafe.TypeChoice},
 		{&typesafe.ScoreAnswer{}, typesafe.TypeScore},
-		{&typesafe.UnknownAnswer{Type: "quantum"}, "quantum"},
+		{&typesafe.UnknownAnswer{Raw: json.RawMessage(`{"type":"quantum"}`)}, "quantum"},
 	}
 	for _, test := range tests {
 		if got := test.answer.AnswerType(); got != test.want {

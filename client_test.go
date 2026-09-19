@@ -361,11 +361,6 @@ func TestSystemOneValidatesBeforeSending(t *testing.T) {
 		{"empty", typesafe.Questions{}, "at least one question is required"},
 		{"nil map", nil, "at least one question is required"},
 		{
-			"one score criterion",
-			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{"only"}}},
-			`score question "q" has 1 criteria; between 2 and 10 levels are required`,
-		},
-		{
 			"no score criteria",
 			typesafe.Questions{"q": &typesafe.ScoreQuestion{}},
 			`score question "q" has 0 criteria`,
@@ -374,7 +369,7 @@ func TestSystemOneValidatesBeforeSending(t *testing.T) {
 			// The service caps a rubric at ten levels.
 			"too many score criteria",
 			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: make(typesafe.ScoreCriteria, 11)}},
-			`score question "q" has 11 criteria; between 2 and 10 levels are required`,
+			`score question "q" has 11 criteria; between 1 and 10 levels are required`,
 		},
 		{
 			// A noul that says nothing is refused by the service, so it is
@@ -480,7 +475,7 @@ func TestClientIsConcurrencySafe(t *testing.T) {
 	for i := range calls {
 		go func() {
 			_, err := client.SystemOne(t.Context(), &typesafe.SystemOneRequest{
-				State:     i,
+				State:     strconv.Itoa(i),
 				Questions: noulQuestion("q"),
 			}, &typesafe.RequestOptions{Header: http.Header{"X-Call": {strconv.Itoa(i)}}})
 			errs <- err
@@ -512,7 +507,7 @@ func TestWireFormatPreservesNulls(t *testing.T) {
 		Questions: typesafe.Questions{
 			"noul":   &typesafe.NoulQuestion{Criteria: &typesafe.NoulCriteria{True: "yes means this"}},
 			"choice": &typesafe.ChoiceQuestion{Criteria: typesafe.ChoiceCriteria{"yes": nil, "no": nil}},
-			"score":  &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{nil, "high"}},
+			"score":  &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{"", "high"}},
 		},
 	}, nil)
 	if err != nil {
@@ -533,7 +528,7 @@ func TestWireFormatPreservesNulls(t *testing.T) {
 			},
 			"score": map[string]any{
 				"type": "score", "instructions": nil,
-				"criteria": []any{nil, "high"},
+				"criteria": []any{"", "high"},
 			},
 		},
 	}

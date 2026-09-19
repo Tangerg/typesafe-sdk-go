@@ -77,16 +77,11 @@ func named(logger *slog.Logger) *slog.Logger {
 	return logger.With(slog.String("sdk", userAgent))
 }
 
-// A redactedHeader logs a header with its credentials masked.
-//
-// It is a [slog.LogValuer] rather than an eagerly redacted copy so that the
-// copy is only made when a handler actually records the message, which for
-// debug logging is almost never.
-type redactedHeader http.Header
-
-func (h redactedHeader) LogValue() slog.Value {
-	attrs := make([]slog.Attr, 0, len(h))
-	for name, values := range h {
+// Redact before handing attributes to a caller's handler. A LogValuer would
+// expose the original header to handlers that inspect values before resolving.
+func redactedHeader(header http.Header) slog.Value {
+	attrs := make([]slog.Attr, 0, len(header))
+	for name, values := range header {
 		masked := make([]string, len(values))
 		for i, value := range values {
 			masked[i] = redact(name, value)
@@ -97,13 +92,16 @@ func (h redactedHeader) LogValue() slog.Value {
 }
 
 // redact masks a header value that carries a credential, and returns any other
-// value unchanged. The name must be in [http.Header] canonical form, which is
-// what [http.Header.Set] and [http.Header.Add] produce.
+// value unchanged, including headers from custom transports with mixed casing.
 func redact(name, value string) string {
-	switch name {
-	// A key keeps its last four characters, which is enough to tell two of them
-	// apart in a log without disclosing either.
-	case "Authorization", "Proxy-Authorization", "X-Api-Key":
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Proxy-Authorization":
+		scheme, secret, ok := strings.Cut(value, " ")
+		if ok && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) {
+			return scheme + " " + redactKey(secret)
+		}
+		return redactKey(value)
+	case "X-Api-Key":
 		return redactKey(value)
 	// A cookie has no identifying prefix worth keeping.
 	case "Cookie", "Set-Cookie":
@@ -117,20 +115,20 @@ func redact(name, value string) string {
 // still a small enough fraction of it to disclose.
 const minSecretForSuffix = 8
 
-// redactKey keeps an authentication scheme and, for a secret long enough that
-// four characters do not give it away, its last four.
-func redactKey(value string) string {
-	scheme, secret, hasScheme := strings.Cut(value, " ")
-	if !hasScheme {
-		scheme, secret = "", value
-	}
+// A key keeps its last four characters only when they are a small enough
+// fraction of the secret. API keys are opaque, including any spaces.
+func redactKey(secret string) string {
 	secret = strings.TrimSpace(secret)
 	var tail string
 	if len(secret) > minSecretForSuffix {
 		tail = secret[len(secret)-4:]
 	}
-	if scheme != "" {
-		return scheme + " ***" + tail
-	}
 	return "***" + tail
+}
+
+// A jsonBody defers decoding until the handler records the body.
+type jsonBody []byte
+
+func (b jsonBody) LogValue() slog.Value {
+	return slog.AnyValue(parseBody(b))
 }

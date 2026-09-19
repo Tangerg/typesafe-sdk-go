@@ -1,10 +1,5 @@
 package typesafe
 
-import (
-	"context"
-	"net/http"
-)
-
 // A ModelCard describes one model available to the account.
 type ModelCard struct {
 	// Name is the identifier to put in [SystemOneRequest.Model].
@@ -36,19 +31,10 @@ func (l *ModelList) Names() []string {
 	return names
 }
 
-// ListModels reports the models available to the account.
-func (c *Client) ListModels(ctx context.Context, options *RequestOptions) (*ModelList, error) {
-	// A body absent from the wire is different from a body that decoded to an
-	// empty list, and only the second is a model list. Decoding into a pointer
-	// tells them apart.
-	var wire *ModelList
-	meta, err := c.do(ctx, http.MethodGet, "/v1/models", nil, options, &wire)
-	if err != nil {
-		return nil, err
+func (l *ModelList) validate() error {
+	// A null or absent list differs from an explicitly empty list.
+	if l.Models == nil {
+		return errorf("GET /v1/models: %s is not a model list, want {\"models\": [...]}: %s", l.Meta.describe(), l.Meta.Body)
 	}
-	if wire == nil || wire.Models == nil {
-		return nil, errorf("GET /v1/models: %s is not a model list, want {\"models\": [...]}: %s", meta.describe(), meta.Body)
-	}
-	wire.Meta = meta
-	return wire, nil
+	return nil
 }

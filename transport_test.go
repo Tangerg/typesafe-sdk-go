@@ -2,16 +2,72 @@ package typesafe_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	typesafe "github.com/Tangerg/typesafe-sdk-go"
 )
+
+func TestWireRedirectsStayAtTheConfiguredEndpoint(t *testing.T) {
+	var received atomic.Int32
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		received.Add(1)
+		_ = json.NewEncoder(w).Encode(systemOneResponse)
+	}))
+	t.Cleanup(destination.Close)
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			for _, transport := range []*http.Client{nil, {}} {
+				client := liveServer(t, func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("X-Typesafe-Request-Id", "req_redirect")
+					http.Redirect(w, r, destination.URL, status)
+				}, &typesafe.ClientOptions{HTTPClient: transport})
+				_, err := client.SystemOne(t.Context(), &typesafe.SystemOneRequest{State: "private state", Questions: noulQuestion("?")}, nil)
+				var apiErr *typesafe.APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != status || apiErr.RequestID != "req_redirect" {
+					t.Errorf("error = %v, want the original redirect response", err)
+				}
+				if transport != nil && transport.CheckRedirect != nil {
+					t.Fatal("the SDK changed the caller's HTTP client")
+				}
+			}
+		})
+	}
+	if got := received.Load(); got != 0 {
+		t.Fatalf("redirect destination received %d requests carrying private state or credentials", got)
+	}
+}
+
+func TestWireExplicitRedirectPolicyIsPreserved(t *testing.T) {
+	var redirects int
+	transport := &http.Client{CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		redirects++
+		if len(via) > 1 {
+			return errors.New("unexpected redirect loop")
+		}
+		return nil
+	}}
+	client := liveServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			http.Redirect(w, r, "/models", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	}, &typesafe.ClientOptions{HTTPClient: transport})
+	if _, err := client.ListModels(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if redirects != 1 {
+		t.Fatalf("redirect policy called %d times, want once", redirects)
+	}
+}
 
 // The rest of the suite swaps in a RoundTripper, which is the right way to test
 // what this package decides. It is the wrong way to test what actually reaches a

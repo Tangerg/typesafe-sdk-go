@@ -2,9 +2,9 @@ package typesafe
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // An Answer is one of [*NoulAnswer], [*ChoiceAnswer], [*ScoreAnswer], or
@@ -53,6 +53,16 @@ func (a *NoulAnswer) MarshalJSON() ([]byte, error) {
 	}{TypeNoul, (*wire)(a)})
 }
 
+func (a *NoulAnswer) UnmarshalJSON(data []byte) error {
+	type wire NoulAnswer
+	var decoded wire
+	if err := unmarshalKnownAnswer(data, TypeNoul, &decoded, "noul"); err != nil {
+		return err
+	}
+	*a = NoulAnswer(decoded)
+	return nil
+}
+
 // A ChoiceAnswer answers a [ChoiceQuestion].
 type ChoiceAnswer struct {
 	// Choice is the selected label, one of the keys of the question's
@@ -86,6 +96,16 @@ func (a *ChoiceAnswer) MarshalJSON() ([]byte, error) {
 	}{TypeChoice, (*wire)(a)})
 }
 
+func (a *ChoiceAnswer) UnmarshalJSON(data []byte) error {
+	type wire ChoiceAnswer
+	var decoded wire
+	if err := unmarshalKnownAnswer(data, TypeChoice, &decoded, "choice", "confidence", "probabilities"); err != nil {
+		return err
+	}
+	*a = ChoiceAnswer(decoded)
+	return nil
+}
+
 // A ScoreAnswer answers a [ScoreQuestion].
 type ScoreAnswer struct {
 	// Score is the expected score over the rubric, so it may fall between two
@@ -97,6 +117,8 @@ type ScoreAnswer struct {
 	Confidence float64 `json:"confidence"`
 	// Legend is the question's rubric echoed back, keyed by score, so that a
 	// score can be rendered without holding on to the request.
+	// Numbers inside structured descriptions decode as [json.Number] to
+	// preserve their precision and range.
 	Legend map[int]Entry `json:"legend"`
 	// Probabilities holds one probability per level of the rubric.
 	Probabilities map[int]float64 `json:"probabilities"`
@@ -129,6 +151,16 @@ func (a *ScoreAnswer) MarshalJSON() ([]byte, error) {
 	}{TypeScore, (*wire)(a)})
 }
 
+func (a *ScoreAnswer) UnmarshalJSON(data []byte) error {
+	type wire ScoreAnswer
+	var decoded wire
+	if err := unmarshalKnownAnswer(data, TypeScore, &decoded, "score", "confidence", "legend", "probabilities"); err != nil {
+		return err
+	}
+	*a = ScoreAnswer(decoded)
+	return nil
+}
+
 // An UnknownAnswer carries an answer whose type this SDK does not model, which
 // is what a service newer than the SDK produces.
 //
@@ -137,23 +169,39 @@ func (a *ScoreAnswer) MarshalJSON() ([]byte, error) {
 // refuse it: an answer the SDK cannot interpret is never silently treated as
 // one it can.
 type UnknownAnswer struct {
-	// Type is the discriminant the service sent.
-	Type string
-	// Raw is the answer's undecoded JSON.
+	// Raw is the answer's JSON object, including its nonempty type field.
+	// It is the sole source of both [UnknownAnswer.AnswerType] and the encoded
+	// answer, so editing it cannot leave a separate type field out of sync.
 	Raw json.RawMessage
 }
 
-// AnswerType returns the unrecognized discriminant the service sent.
-func (a *UnknownAnswer) AnswerType() string { return a.Type }
-func (a *UnknownAnswer) answer()            {}
+// AnswerType reads the discriminant from Raw. It returns an empty string if
+// Raw is malformed, which [UnknownAnswer.MarshalJSON] reports as an error.
+func (a *UnknownAnswer) AnswerType() string {
+	typ, _ := readAnswerType(a.Raw)
+	return typ
+}
+
+func (a *UnknownAnswer) answer() {}
 
 // MarshalJSON returns the bytes the service sent. An answer this package could
 // not interpret is one it has no business rewriting.
 func (a *UnknownAnswer) MarshalJSON() ([]byte, error) {
 	if len(a.Raw) == 0 {
-		return nil, errorf("an UnknownAnswer of type %q carries no raw JSON to encode", a.Type)
+		return nil, errorf("an UnknownAnswer carries no raw JSON to encode")
+	}
+	if _, err := readAnswerType(a.Raw); err != nil {
+		return nil, err
 	}
 	return a.Raw, nil
+}
+
+func (a *UnknownAnswer) UnmarshalJSON(data []byte) error {
+	if _, err := readAnswerType(data); err != nil {
+		return err
+	}
+	a.Raw = slices.Clone(data)
+	return nil
 }
 
 // UnmarshalJSON decodes each answer into the type its discriminant names.
@@ -161,6 +209,10 @@ func (a *Answers) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return errorf("decoding answers: %w", err)
+	}
+	if raw == nil {
+		*a = nil
+		return nil
 	}
 	answers := make(Answers, len(raw))
 	for name, message := range raw {
@@ -175,20 +227,12 @@ func (a *Answers) UnmarshalJSON(data []byte) error {
 }
 
 func unmarshalAnswer(message json.RawMessage) (Answer, error) {
-	// A null is not an answer of an unknown type, it is the absence of one, and
-	// it decodes into a struct without complaint. Every other non-object fails
-	// on the read below; this one has to be caught here.
-	if string(message) == "null" {
-		return nil, errors.New("the answer is null")
-	}
-	var head struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(message, &head); err != nil {
-		return nil, fmt.Errorf("reading the answer type: %w", err)
+	typ, err := readAnswerType(message)
+	if err != nil {
+		return nil, err
 	}
 	var answer Answer
-	switch head.Type {
+	switch typ {
 	case TypeNoul:
 		answer = new(NoulAnswer)
 	case TypeChoice:
@@ -196,12 +240,45 @@ func unmarshalAnswer(message json.RawMessage) (Answer, error) {
 	case TypeScore:
 		answer = new(ScoreAnswer)
 	default:
-		return &UnknownAnswer{Type: head.Type, Raw: message}, nil
+		return &UnknownAnswer{Raw: message}, nil
 	}
-	if err := json.Unmarshal(message, answer); err != nil {
-		return nil, fmt.Errorf("decoding a %s answer: %w", head.Type, err)
+	if err = json.Unmarshal(message, answer); err != nil {
+		return nil, fmt.Errorf("decoding a %s answer: %w", typ, err)
 	}
 	return answer, nil
+}
+
+func readAnswerType(data []byte) (string, error) {
+	var head struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return "", fmt.Errorf("reading the answer type: %w", err)
+	}
+	if head.Type == "" {
+		return "", errorf("an answer requires a nonempty type")
+	}
+	return head.Type, nil
+}
+
+func unmarshalKnownAnswer(data []byte, want string, out any, required ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("reading answer fields: %w", err)
+	}
+	var typ string
+	if err := json.Unmarshal(fields["type"], &typ); err != nil {
+		return fmt.Errorf("reading the answer type: %w", err)
+	}
+	if typ != want {
+		return errorf("want a %s answer, got type %q", want, typ)
+	}
+	for _, field := range required {
+		if value := fields[field]; len(value) == 0 || string(value) == "null" {
+			return errorf("%s answer requires a non-null %q", want, field)
+		}
+	}
+	return decodeJSON(data, out)
 }
 
 // Noul returns the answer to the named noul question. It reports an error when
@@ -223,7 +300,10 @@ func (a Answers) Score(name string) (*ScoreAnswer, error) {
 	return answerOf[*ScoreAnswer](a, name, TypeScore)
 }
 
-func answerOf[T Answer](answers Answers, name, want string) (T, error) {
+func answerOf[T interface {
+	Answer
+	comparable
+}](answers Answers, name, want string) (T, error) {
 	var zero T
 	answer, ok := answers[name]
 	if !ok {
@@ -231,7 +311,10 @@ func answerOf[T Answer](answers Answers, name, want string) (T, error) {
 	}
 	typed, ok := answer.(T)
 	if !ok {
-		return zero, errorf("answer %q: want a %s answer, got %s", name, want, answer.AnswerType())
+		return zero, errorf("answer %q: want a %s answer, got %T", name, want, answer)
+	}
+	if typed == zero {
+		return zero, errorf("answer %q is nil", name)
 	}
 	return typed, nil
 }

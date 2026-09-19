@@ -80,39 +80,6 @@ func (c statusClassError) String() string {
 	}
 }
 
-// matches reports whether a response status belongs to this class.
-//
-// The zero value names no class, and [classOf] reports it for a status that has
-// none. Letting the two meet would make every unclassified status match an
-// uninitialized sentinel.
-func (c statusClassError) matches(status int) bool {
-	return c != 0 && classOf(status) == c
-}
-
-// classOf is the one place that maps a status code to a class, so that
-// ErrServerError's range is stated once rather than again wherever it is asked
-// about. It reports zero for a status with no class of its own.
-func classOf(status int) statusClassError {
-	switch status {
-	case http.StatusBadRequest:
-		return ErrBadRequest
-	case http.StatusUnauthorized:
-		return ErrAuthentication
-	case http.StatusForbidden:
-		return ErrPermissionDenied
-	case http.StatusNotFound:
-		return ErrNotFound
-	case http.StatusUnprocessableEntity:
-		return ErrUnprocessableEntity
-	case http.StatusTooManyRequests:
-		return ErrRateLimit
-	}
-	if status >= 500 && status <= 599 {
-		return ErrServerError
-	}
-	return 0
-}
-
 // An APIError is an unsuccessful HTTP response from the API, returned once the
 // request's retries are exhausted or the status is not one the policy retries.
 type APIError struct {
@@ -121,7 +88,8 @@ type APIError struct {
 	// Header holds the HTTP response headers.
 	Header http.Header
 	// Body is the parsed JSON body, the response text when the body is not
-	// JSON, or nil when the body is empty.
+	// JSON, or nil when the body is empty. JSON numbers decode as [json.Number]
+	// so unmodeled data keeps its original precision and range.
 	Body any
 	// RequestID is the x-typesafe-request-id header, or "" when absent. Quote
 	// it in bug reports: it identifies the request in the service's own logs.
@@ -135,11 +103,30 @@ func (e *APIError) Error() string {
 // Is matches the class sentinels above, so that a caller can ask about the
 // kind of failure without reaching for the status code.
 func (e *APIError) Is(target error) bool {
-	var class statusClassError
-	if errors.As(target, &class) {
-		return class.matches(e.Status)
+	class, ok := target.(statusClassError)
+	return ok && class != 0 && e.class() == class
+}
+
+// class reports zero for a status without a class sentinel.
+func (e *APIError) class() statusClassError {
+	switch e.Status {
+	case http.StatusBadRequest:
+		return ErrBadRequest
+	case http.StatusUnauthorized:
+		return ErrAuthentication
+	case http.StatusForbidden:
+		return ErrPermissionDenied
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusUnprocessableEntity:
+		return ErrUnprocessableEntity
+	case http.StatusTooManyRequests:
+		return ErrRateLimit
 	}
-	return false
+	if e.Status >= 500 && e.Status <= 599 {
+		return ErrServerError
+	}
+	return 0
 }
 
 // maxRawBodyInMessage bounds how much of an unrecognized body reaches the error
@@ -147,7 +134,7 @@ func (e *APIError) Is(target error) bool {
 const maxRawBodyInMessage = 200
 
 func (e *APIError) describe() string {
-	if detail := messageFromBody(e.Body); detail != "" {
+	if detail := e.message(); detail != "" {
 		return detail
 	}
 	if e.Body == nil {
@@ -176,17 +163,14 @@ func (e *APIError) RetryAfter() (time.Duration, bool) {
 	return parseRetryAfter(e.Header, time.Now())
 }
 
-// messageFromBody extracts the human-readable part of an error body.
+// message extracts the human-readable part of the error body.
 //
 // The shapes come from the service and the frameworks in front of it, which is
 // why there are several: {"error": "..."} and {"error": {"message": "..."}} are
 // the service's own, while "message", "detail", and a "detail" list of
 // validation errors are FastAPI's.
-func messageFromBody(body any) string {
-	if text, ok := body.(string); ok {
-		return text
-	}
-	object, isObject := body.(map[string]any)
+func (e *APIError) message() string {
+	object, isObject := e.Body.(map[string]any)
 	if !isObject {
 		return ""
 	}
@@ -230,10 +214,12 @@ func describeValidationErrors(errs []any) string {
 		}
 		var path []string
 		if loc, isList := object["loc"].([]any); isList {
-			for _, segment := range loc {
-				if text := fmt.Sprint(segment); text != "body" {
-					path = append(path, text)
+			for i, segment := range loc {
+				text := fmt.Sprint(segment)
+				if i == 0 && text == "body" {
+					continue
 				}
+				path = append(path, text)
 			}
 		}
 		if len(path) > 0 {
@@ -249,12 +235,13 @@ func describeValidationErrors(errs []any) string {
 // of time.
 //
 // A timeout is the same failure as a dropped connection from the caller's point
-// of view — no answer arrived — so it is this type with [ConnectionError.Timeout]
-// set, not a type of its own. Ask [errors.Is] for [context.DeadlineExceeded] to
-// tell the two apart without inspecting the field.
+// of view — no answer arrived — so both use this type. Ask [errors.Is] for
+// [context.DeadlineExceeded] to identify a timeout, including one imposed by
+// the configured HTTP client or transport.
 type ConnectionError struct {
 	// Timeout is the per-attempt timeout that elapsed, and zero when the
-	// attempt failed for another reason.
+	// SDK's deadline did not elapse. A transport timeout has no known duration
+	// and leaves this field zero; use errors.Is with context.DeadlineExceeded.
 	Timeout time.Duration
 	// Err is the underlying transport or context error.
 	Err error

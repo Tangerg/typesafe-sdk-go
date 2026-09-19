@@ -1,6 +1,7 @@
 package typesafe
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -48,7 +49,7 @@ type RetryPolicy struct {
 	MaxRetryAfter time.Duration
 	// RetryConnection retries a [ConnectionError] that is not a timeout.
 	RetryConnection bool
-	// RetryTimeout retries an attempt that exceeded its timeout.
+	// RetryTimeout retries an attempt or transport timeout.
 	RetryTimeout bool
 }
 
@@ -98,7 +99,7 @@ func (p RetryPolicy) retriesError(err error) bool {
 	if !errors.As(err, &connErr) {
 		return false
 	}
-	if connErr.Timeout > 0 {
+	if connErr.Timeout > 0 || errors.Is(connErr.Err, context.DeadlineExceeded) {
 		return p.RetryTimeout
 	}
 	return p.RetryConnection
@@ -155,19 +156,26 @@ func (p RetryPolicy) Delay(attempt int, header http.Header, random func() float6
 		}
 	}
 	// Doubled a step at a time, and stopped once doubling would reach the
-	// ceiling, because a shift by a large attempt count overflows the duration
-	// and wraps to a negative delay that fires at once. Stopping at half the
-	// cap is exact: anything at or above it doubles to the cap or beyond.
-	backoff := p.BackoffInitial
+	// ceiling. Comparing against the remaining headroom avoids overflow and
+	// preserves exact doubling even when the cap is an odd number of nanoseconds.
+	backoff := min(p.BackoffInitial, p.BackoffMax)
 	for range attempt {
-		if backoff >= p.BackoffMax/2 {
+		if backoff == 0 {
+			break
+		}
+		if backoff >= p.BackoffMax-backoff {
 			backoff = p.BackoffMax
 			break
 		}
 		backoff *= 2
 	}
-	backoff = min(backoff, p.BackoffMax)
-	return time.Duration(float64(backoff) * (1 - random()*p.BackoffJitter))
+	// Subtract jitter in integer space. Converting a MaxInt64 delay to float64
+	// rounds it out of range before a multiply, even when jitter is zero.
+	jitter := float64(backoff) * (random() * p.BackoffJitter)
+	if jitter >= float64(backoff) {
+		return 0
+	}
+	return backoff - time.Duration(jitter)
 }
 
 // parseRetryAfter reads a server-requested delay from retry-after-ms, or from
@@ -177,16 +185,16 @@ func (p RetryPolicy) Delay(attempt int, header http.Header, random func() float6
 // and a service that sends it means it.
 func parseRetryAfter(header http.Header, now time.Time) (time.Duration, bool) {
 	if raw := header.Get("Retry-After-Ms"); raw != "" {
-		if ms, ok := parseDelay(raw); ok {
-			return time.Duration(ms * float64(time.Millisecond)), true
+		if delay, ok := parseDelay(raw, time.Millisecond); ok {
+			return delay, true
 		}
 	}
 	raw := header.Get("Retry-After")
 	if raw == "" {
 		return 0, false
 	}
-	if seconds, ok := parseDelay(raw); ok {
-		return time.Duration(seconds * float64(time.Second)), true
+	if delay, ok := parseDelay(raw, time.Second); ok {
+		return delay, true
 	}
 	if date, err := http.ParseTime(raw); err == nil {
 		return max(0, date.Sub(now)), true
@@ -198,10 +206,11 @@ func parseRetryAfter(header http.Header, now time.Time) (time.Duration, bool) {
 // unparseable one is not a delay, and a NaN compares false against every bound
 // it would later be checked against, so all of them are refused here rather
 // than somewhere they would be easy to miss.
-func parseDelay(raw string) (float64, bool) {
+func parseDelay(raw string, unit time.Duration) (time.Duration, bool) {
 	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+	nanos := value * float64(unit)
+	if err != nil || math.IsNaN(nanos) || nanos < 0 || nanos >= float64(math.MaxInt64) {
 		return 0, false
 	}
-	return value, true
+	return time.Duration(nanos), true
 }

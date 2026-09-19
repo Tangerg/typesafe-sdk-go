@@ -143,7 +143,7 @@ func TestRealSystemOnePayload(t *testing.T) {
 	}
 }
 
-// TestRealErrorPayloads is the reason messageFromBody has the branches it has:
+// TestRealErrorPayloads is the reason APIError.message has the branches it has:
 // each of these is a shape the service actually produces.
 func TestRealErrorPayloads(t *testing.T) {
 	tests := []struct {

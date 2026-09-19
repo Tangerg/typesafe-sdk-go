@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.1.0 (2026-09-20)
+
+- Keep every type with all of its receiver methods. Consolidate `Client`
+  methods in `client.go` and HTTP metadata behavior in `meta.go`.
+- Move question rules from the generic wire validator into each concrete
+  question, request/result invariants into their models, and error
+  classification/message extraction into `APIError`. Preserve validation of
+  the exact encoded bytes without invoking custom marshalers again.
+- Give each call its HTTP client and logger directly instead of coupling it
+  to the entire SDK client.
+- **Migration:** `UnknownAnswer.Type` is removed. Read `AnswerType()` and build
+  unknown answers with `Raw` containing the complete JSON object and its `type`.
+  Raw JSON is now the sole authority; standalone unknown answers also round-trip.
+- **Migration:** Numbers in structured score legends and parsed API error
+  bodies are `json.Number` rather than `float64`, preserving precision and range.
+  Typed scores and probabilities are unchanged.
+- Apply answer validation to direct `json.Unmarshal` as well as answer maps.
+  Concrete answers require their matching `type` and non-null required fields;
+  failed decodes leave the destination unchanged.
+- Copy HTTP client settings and return redirects as 3xx `APIError` responses by
+  default, keeping credentials and request bodies at the configured endpoint.
+  Explicit `CheckRedirect` policies are honored.
+- Redact credentials before passing headers to a logging handler, including
+  API keys containing spaces. Share lossless body decoding between errors and
+  debug logging, while rejecting trailing JSON in successful responses.
+- Fix `APIError` target matching, bound unstructured error text, and retain
+  nested fields named `body` in validation error paths.
+- Validate the actual encoded request once before sending, including typed nils,
+  custom JSON marshalers, content shapes, and `Extra` collisions. Validation now
+  also runs when marshaling a `SystemOneRequest` directly.
+- Follow the live score contract: accept 1–10 levels and reject null levels.
+  Replace null score descriptions with text, objects, or arrays. Empty noul
+  instructions now require at least one non-null criterion.
+- Reject null/empty answer sets and missing or null fields of known answers.
+  Typed answer accessors report nil values as errors instead of panicking.
+- Preserve cancellation categories and custom causes; prevent canceled calls
+  from starting attempts. Apply `RetryTimeout` to HTTP transport timeouts too.
+- Bound retry-header conversion, keep exponential backoff exact at integer
+  limits, and copy per-call retry policies before transport use.
+- Reject BaseURL credentials, queries, fragments, and non-HTTP schemes.
+- Log successful response content at debug level and redact response headers
+  regardless of casing.
+- Verify validation with live positive and negative cases, requiring the actual
+  expected validation status rather than accepting any failed request.
+
 ## v0.0.1 (2026-09-18)
 
 First release of the Go SDK for the TypeSafe AI API.

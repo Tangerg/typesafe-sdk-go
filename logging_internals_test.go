@@ -3,6 +3,7 @@ package typesafe
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -132,6 +133,9 @@ func TestRedact(t *testing.T) {
 		{"Proxy-Authorization", "Basic dXNlcjpwYXNzd29yZA==", "Basic ***ZA=="},
 		{"X-Api-Key", "abcdefghijklmnop", "***mnop"},
 		{"X-Api-Key", "tiny", "***"},
+		{"X-Api-Key", "private-key suffix", "***ffix"},
+		{"Authorization", "private-key suffix", "***ffix"},
+		{"Authorization", "bEaReR private-key", "bEaReR ***-key"},
 		{"Cookie", "session=abc; theme=dark", "***"},
 		{"Set-Cookie", "session=abc", "***"},
 		{"X-Trace", "trace-1", "trace-1"},
@@ -143,6 +147,40 @@ func TestRedact(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialsAreRedactedBeforeReachingAHandler(t *testing.T) {
+	var seen string
+	logger := slog.New(&rawHeaderHandler{seen: &seen})
+	logger.Debug("request", "header", redactedHeader(http.Header{
+		"Authorization": {"Bearer private-credential"},
+		"Cookie":        {"session=private-session"},
+	}))
+	for _, secret := range []string{"private-credential", "private-session"} {
+		if strings.Contains(seen, secret) {
+			t.Errorf("handler received unredacted %q", secret)
+		}
+	}
+	if !strings.Contains(seen, "***") {
+		t.Fatal("handler received no redacted headers")
+	}
+}
+
+type rawHeaderHandler struct{ seen *string }
+
+func (h *rawHeaderHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *rawHeaderHandler) Handle(_ context.Context, record slog.Record) error {
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "header" {
+			*h.seen = fmt.Sprint(attr.Value.Any())
+		}
+		return true
+	})
+	return nil
+}
+
+func (h *rawHeaderHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *rawHeaderHandler) WithGroup(string) slog.Handler      { return h }
 
 // TestRedactedHeaderKeepsSecretsOutOfLogs is the property that matters: a
 // handler that records the attribute must not be able to see the key.

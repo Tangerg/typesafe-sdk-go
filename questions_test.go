@@ -53,8 +53,8 @@ func TestQuestionMarshalling(t *testing.T) {
 		{
 			// The rubric is a list and stays one: its order is its meaning.
 			"score keeps rubric order",
-			&typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{"low", nil, "high"}},
-			`{"type":"score","instructions":null,"criteria":["low",null,"high"]}`,
+			&typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{"low", "", "high"}},
+			`{"type":"score","instructions":null,"criteria":["low","","high"]}`,
 		},
 	}
 	for _, test := range tests {
@@ -103,9 +103,9 @@ func TestQuestionsValidate(t *testing.T) {
 			`question "q" is nil`,
 		},
 		{
-			"short rubric",
-			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{"only"}}},
-			`score question "q" has 1 criteria`,
+			"empty rubric",
+			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{}}},
+			`score question "q" has 0 criteria`,
 		},
 		{
 			// The service refuses an unnamed question, and an answer could not

@@ -115,14 +115,26 @@ round trip:
 
 | Rule | |
 | --- | --- |
-| `State` is required | nil is refused; `""`, `{}` and `[]` are states |
+| `State` is required | JSON null, numbers, and booleans are refused; `""`, `{}` and `[]` are states |
 | A question name may not be empty | it is the key an answer comes back under |
-| A `NoulQuestion` needs `Instructions` or `Criteria` | either may carry the question; neither is refused |
+| A `NoulQuestion` needs `Instructions` or `Criteria` | nonempty instructions or at least one non-null criterion |
 | `ChoiceCriteria` | 1 to 255 labels |
-| `ScoreCriteria` | 2 to 10 levels |
+| `ScoreCriteria` | 1 to 10 levels, each non-null |
+| Content entries | text, object, array, or null; nested numbers and booleans are allowed |
+
+These rules were checked against the live API on 2026-09-20. The service accepts
+a one-level score (always zero) and rejects null score levels, although the
+[API reference](https://docs.typesafe.ai/api) and TypeScript SDK describe a
+two-level minimum, and the TypeScript SDK allows null levels. This SDK follows
+the service. Empty noul instructions require a criterion; an empty string,
+object, or array supplied as that criterion is accepted.
 
 Call `Validate()` on a `SystemOneRequest` or on `Questions` to check them
 yourself when a request is assembled far from where it is sent.
+
+Validation checks the encoded JSON, including typed nils and custom
+`json.Marshaler` values. `SystemOne` encodes once and sends the bytes it checked;
+`Validate()` performs its own encoding and also checks `Extra` collisions.
 
 A question's type decides its answer's, but Go cannot vary a map's value type by
 key, so the type is named at the point of use:
@@ -169,8 +181,17 @@ then from the SDK defaults. A blank environment value counts as unset.
 | `Header`       | —                        | none                       |
 | `HTTPClient`   | —                        | `http.DefaultClient`       |
 
+The SDK copies the HTTP client's settings and shares its transport and cookie
+jar. By default, redirects return an `*APIError` with the original 3xx status:
+following a redirect could forward credentials or evaluation data, or change a
+POST into a GET. An explicitly supplied `HTTPClient.CheckRedirect` policy is
+honored.
+
 A `Client` is safe for concurrent use and pools its connections. Create one for
 the life of the program and share it.
+
+`BaseURL` must be an absolute HTTP(S) root, optionally with a path prefix.
+Credentials, query strings, and fragments are rejected at construction.
 
 ## Timeouts and retries
 
@@ -225,7 +246,9 @@ case err != nil:
 - `*ConnectionError` — a request that produced no complete response. One that
   ran out of time also matches `context.DeadlineExceeded`.
 - The context's own error when the caller gives up, so `context.Canceled` means
-  your cancellation and nothing else.
+  your cancellation and nothing else. A custom cancellation cause remains
+  available through `errors.Is` alongside `context.Canceled` or
+  `context.DeadlineExceeded`.
 
 ## Logging
 
@@ -302,6 +325,13 @@ echo 'export TYPESAFE_API_KEY=sk-...' > .env && chmod 600 .env
 
 A few choices are worth knowing before you build on them.
 
+**Models own their rules.** Each question validates its decoded content; request
+and result types own their invariants, and `APIError` owns its classification
+and message. Validation decodes the bytes already encoded for transport, so it
+does not invoke user marshalers a second time. Types and all their receiver
+methods live together in the same source file; `Client` methods are in
+`client.go`, while each `call` owns its attempts in `transport.go`.
+
 **Results carry their HTTP metadata.** Every call returns `(value, error)`, and
 the value has a `Meta` with the request ID, status, headers, and the raw
 response body. The typed fields drop anything the SDK does not model; `Meta.Body`
@@ -330,6 +360,20 @@ cannot be written down wrong.
 release does not model arrives as an `*UnknownAnswer` carrying the original JSON,
 so one unfamiliar answer does not cost you the answers beside it. The typed
 accessors still refuse it.
+
+Known answer types must contain their required, non-null fields. Missing values
+are errors rather than zero probabilities. A null or empty answers object also
+fails explicitly, with the service request ID included when available.
+
+The same rules apply when decoding a concrete answer with `json.Unmarshal`,
+including its `type` field. A failed decode leaves the previous answer intact.
+Unknown answers keep only `Raw`; `AnswerType()` reads the type from that JSON,
+so it cannot disagree with the payload that marshaling returns.
+
+Numbers inside structured `ScoreAnswer.Legend` descriptions and `APIError.Body`
+decode as `json.Number`, preserving large identifiers and values outside
+`float64`'s range. Use `Number.String()`, `Int64()`, or `Float64()` according to
+the application's needs. Scores, confidence, and probabilities remain `float64`.
 
 ## Documentation
 

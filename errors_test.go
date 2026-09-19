@@ -146,6 +146,42 @@ func TestAPIErrorMessages(t *testing.T) {
 	})
 }
 
+func TestAPIErrorMatchingDoesNotUnwrapTheTarget(t *testing.T) {
+	err := &typesafe.APIError{Status: http.StatusBadRequest}
+	target := errors.Join(typesafe.ErrAuthentication, typesafe.ErrBadRequest)
+	if errors.Is(err, target) {
+		t.Fatal("a status error matched a composite target")
+	}
+	// Reversing the order must not change target matching either.
+	target = errors.Join(typesafe.ErrBadRequest, typesafe.ErrAuthentication)
+	if errors.Is(err, target) {
+		t.Fatal("a status error matched a composite target's first member")
+	}
+}
+
+func TestAPIErrorBoundsUnstructuredText(t *testing.T) {
+	body := strings.Repeat("界", 300)
+	err := &typesafe.APIError{Status: http.StatusBadGateway, Body: body}
+	if got, want := err.Error(), "typesafe: 502 "+strings.Repeat("界", 200)+"…"; got != want {
+		t.Fatalf("unstructured error message has %d runes, want %d", len([]rune(got)), len([]rune(want)))
+	}
+	if err.Body != body {
+		t.Fatal("formatting the error discarded the original body")
+	}
+}
+
+func TestValidationErrorKeepsFieldsNamedBody(t *testing.T) {
+	err := &typesafe.APIError{Status: http.StatusUnprocessableEntity, Body: map[string]any{
+		"detail": []any{map[string]any{
+			"loc": []any{"body", "questions", "body", "instructions"},
+			"msg": "invalid entry",
+		}},
+	}}
+	if got := err.Error(); !strings.Contains(got, "questions.body.instructions: invalid entry") {
+		t.Fatalf("error path lost the question name: %s", got)
+	}
+}
+
 func TestAPIErrorRetryAfter(t *testing.T) {
 	err := &typesafe.APIError{Status: 429, Header: http.Header{"Retry-After": {"3"}}}
 	delay, ok := err.RetryAfter()
