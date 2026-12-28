@@ -3,6 +3,7 @@ package typesafe
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 )
@@ -80,12 +81,12 @@ func (q *NoulQuestion) MarshalJSON() ([]byte, error) {
 func (q *NoulQuestion) validate(name string) error {
 	size, err := entrySize(q.Instructions)
 	if err != nil {
-		return errorf("question %q instructions: %w", name, err)
+		return fmt.Errorf("question %q instructions: %w", name, err)
 	}
 	if q.Criteria != nil {
 		for _, entry := range []Entry{q.Criteria.True, q.Criteria.False} {
-			if _, err = entrySize(entry); err != nil {
-				return errorf("noul question %q criteria: %w", name, err)
+			if _, entryErr := entrySize(entry); entryErr != nil {
+				return fmt.Errorf("noul question %q criteria: %w", name, entryErr)
 			}
 		}
 		if q.Criteria.True != nil || q.Criteria.False != nil {
@@ -93,7 +94,7 @@ func (q *NoulQuestion) validate(name string) error {
 		}
 	}
 	if size == 0 {
-		return errorf("noul question %q has neither instructions nor criteria; one of them must say what is being asked", name)
+		return fmt.Errorf("noul question %q has neither instructions nor criteria; one of them must say what is being asked", name)
 	}
 	return nil
 }
@@ -130,17 +131,17 @@ func (q *ChoiceQuestion) MarshalJSON() ([]byte, error) {
 
 func (q *ChoiceQuestion) validate(name string) error {
 	if _, err := entrySize(q.Instructions); err != nil {
-		return errorf("question %q instructions: %w", name, err)
+		return fmt.Errorf("question %q instructions: %w", name, err)
 	}
 	if len(q.Criteria) == 0 {
-		return errorf("choice question %q has no criteria; at least one label is required", name)
+		return fmt.Errorf("choice question %q has no criteria; at least one label is required", name)
 	}
 	if len(q.Criteria) > maxChoiceCriteria {
-		return errorf("choice question %q has %d criteria; at most %d labels are allowed", name, len(q.Criteria), maxChoiceCriteria)
+		return fmt.Errorf("choice question %q has %d criteria; at most %d labels are allowed", name, len(q.Criteria), maxChoiceCriteria)
 	}
 	for _, label := range slices.Sorted(maps.Keys(q.Criteria)) {
 		if _, err := entrySize(q.Criteria[label]); err != nil {
-			return errorf("choice question %q criterion %q: %w", name, label, err)
+			return fmt.Errorf("choice question %q criterion %q: %w", name, label, err)
 		}
 	}
 	return nil
@@ -186,17 +187,17 @@ func (q *ScoreQuestion) MarshalJSON() ([]byte, error) {
 
 func (q *ScoreQuestion) validate(name string) error {
 	if _, err := entrySize(q.Instructions); err != nil {
-		return errorf("question %q instructions: %w", name, err)
+		return fmt.Errorf("question %q instructions: %w", name, err)
 	}
 	if len(q.Criteria) < minScoreCriteria || len(q.Criteria) > maxScoreCriteria {
-		return errorf("score question %q has %d criteria; between %d and %d levels are required", name, len(q.Criteria), minScoreCriteria, maxScoreCriteria)
+		return fmt.Errorf("score question %q has %d criteria; between %d and %d levels are required", name, len(q.Criteria), minScoreCriteria, maxScoreCriteria)
 	}
 	for level, entry := range q.Criteria {
 		if entry == nil {
-			return errorf("score question %q criterion %d is null; each level needs a description", name, level)
+			return fmt.Errorf("score question %q criterion %d is null; each level needs a description", name, level)
 		}
 		if _, err := entrySize(entry); err != nil {
-			return errorf("score question %q criterion %d: %w", name, level, err)
+			return fmt.Errorf("score question %q criterion %d: %w", name, level, err)
 		}
 	}
 	return nil
@@ -212,10 +213,13 @@ func (q Questions) Validate() error {
 		return errorf("encoding questions: %w", err)
 	}
 	var questions wireQuestions
-	if err = decodeJSON(encoded, &questions); err != nil {
-		return errorf("decoding questions: %w", err)
+	if decodeErr := decodeJSON(encoded, &questions); decodeErr != nil {
+		return errorf("decoding questions: %w", decodeErr)
 	}
-	return questions.validate()
+	if validateErr := questions.validate(); validateErr != nil {
+		return errorf("%w", validateErr)
+	}
+	return nil
 }
 
 // wireQuestions are [Questions] already encoded, so that selecting the concrete
@@ -224,21 +228,21 @@ type wireQuestions map[string]json.RawMessage
 
 func (q wireQuestions) validate() error {
 	if len(q) == 0 {
-		return errorf("at least one question is required")
+		return errors.New("at least one question is required")
 	}
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		if name == "" {
-			return errorf("a question name is empty")
+			return errors.New("a question name is empty")
 		}
 		data := q[name]
 		if string(data) == "null" {
-			return errorf("question %q is nil", name)
+			return fmt.Errorf("question %q is nil", name)
 		}
 		var head struct {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(data, &head); err != nil {
-			return errorf("question %q: %w", name, err)
+			return fmt.Errorf("question %q: %w", name, err)
 		}
 		var question Question
 		switch head.Type {
@@ -249,10 +253,10 @@ func (q wireQuestions) validate() error {
 		case TypeScore:
 			question = new(ScoreQuestion)
 		default:
-			return errorf("question %q has unrecognized type %q", name, head.Type)
+			return fmt.Errorf("question %q has unrecognized type %q", name, head.Type)
 		}
 		if err := decodeJSON(data, question); err != nil {
-			return errorf("question %q: %w", name, err)
+			return fmt.Errorf("question %q: %w", name, err)
 		}
 		if err := question.validate(name); err != nil {
 			return err

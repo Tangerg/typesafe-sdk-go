@@ -271,14 +271,26 @@ func TestErrorBodyDecoding(t *testing.T) {
 	}
 }
 
-// TestEveryErrorNamesThePackage guards a contract that spans every error type
-// here: an error arriving from deep in a caller's stack has to say where it
-// came from, and each type used to spell the prefix for itself.
-func TestEveryErrorNamesThePackage(t *testing.T) {
+// TestEveryErrorNamesThePackageOnce guards a contract that spans every error
+// type here: an error arriving from deep in a caller's stack has to say where it
+// came from, and the layers it passed through must not say it again.
+func TestEveryErrorNamesThePackageOnce(t *testing.T) {
 	clearEnv(t)
 	_, noKey := typesafe.NewClient(nil)
-	_, noQuestions := typesafe.NewClient(&typesafe.ClientOptions{APIKey: "k"})
 	badRequest := (&typesafe.SystemOneRequest{}).Validate()
+	badQuestions := typesafe.Questions{"q": &typesafe.NoulQuestion{Instructions: 3}}.Validate()
+
+	client, _ := newTestClient(t, always(http.StatusOK, map[string]any{
+		"answers": map[string]any{"q": map[string]any{"type": "noul"}},
+	}), nil)
+	_, badAnswer := client.SystemOne(t.Context(),
+		&typesafe.SystemOneRequest{State: "s", Questions: noulQuestion("?")}, nil)
+	_, unsentRequest := client.SystemOne(t.Context(),
+		&typesafe.SystemOneRequest{Questions: noulQuestion("?")}, nil)
+	_, noModels := client.ListModels(t.Context(), nil)
+	badPolicy := typesafe.DefaultRetryPolicy()
+	badPolicy.MaxRetries = -1
+	_, badOption := client.ListModels(t.Context(), &typesafe.RequestOptions{Retry: &badPolicy})
 
 	errs := []error{
 		typesafe.ErrNoAPIKey,
@@ -290,18 +302,20 @@ func TestEveryErrorNamesThePackage(t *testing.T) {
 		&typesafe.ConnectionError{Timeout: time.Second, Err: errors.New("boom")},
 		noKey,
 		badRequest,
+		badQuestions,
+		badAnswer,
+		unsentRequest,
+		noModels,
+		badOption,
 	}
 	for _, err := range errs {
 		if err == nil {
 			t.Error("a case produced no error to check")
 			continue
 		}
-		if !strings.HasPrefix(err.Error(), "typesafe: ") {
-			t.Errorf("%T reports %q, want it to name the package", err, err)
+		if !strings.HasPrefix(err.Error(), "typesafe: ") || strings.Count(err.Error(), "typesafe: ") != 1 {
+			t.Errorf("%T reports %q, want it to name the package once, at the start", err, err)
 		}
-	}
-	if noQuestions != nil {
-		t.Errorf("NewClient with an API key failed: %v", noQuestions)
 	}
 }
 
@@ -311,7 +325,7 @@ func TestConnectionErrorUnwraps(t *testing.T) {
 	if !errors.Is(err, cause) {
 		t.Error("ConnectionError does not unwrap to its cause")
 	}
-	if got := err.Error(); !strings.Contains(got, "connection error") {
-		t.Errorf("Error() = %q", got)
+	if got := err.Error(); !strings.Contains(got, cause.Error()) {
+		t.Errorf("Error() = %q, want it to report the cause", got)
 	}
 }

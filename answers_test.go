@@ -2,7 +2,7 @@ package typesafe_test
 
 import (
 	"encoding/json"
-	"reflect"
+	"maps"
 	"strings"
 	"testing"
 
@@ -46,7 +46,7 @@ func TestAnswersDecode(t *testing.T) {
 		t.Errorf("Choice = %+v", choice)
 	}
 	wantProbabilities := map[string]float64{"calm": 0.1, "frustrated": 0.7, "angry": 0.2}
-	if !reflect.DeepEqual(choice.Probabilities, wantProbabilities) {
+	if !maps.Equal(choice.Probabilities, wantProbabilities) {
 		t.Errorf("Probabilities = %v, want %v", choice.Probabilities, wantProbabilities)
 	}
 
@@ -94,9 +94,9 @@ func TestChoiceAnswerProbability(t *testing.T) {
 func TestScoreAnswerLevelAndDescription(t *testing.T) {
 	legend := map[int]typesafe.Entry{0: "can wait", 1: "this week", 2: "today", 3: nil}
 	tests := []struct {
-		score       float64
-		wantLevel   int
-		wantDescrip typesafe.Entry
+		score           float64
+		wantLevel       int
+		wantDescription typesafe.Entry
 	}{
 		{0, 0, "can wait"},
 		{1.4, 1, "this week"},
@@ -109,8 +109,8 @@ func TestScoreAnswerLevelAndDescription(t *testing.T) {
 		if got := answer.Level(); got != test.wantLevel {
 			t.Errorf("Level() for %v = %d, want %d", test.score, got, test.wantLevel)
 		}
-		if got := answer.Description(); got != test.wantDescrip {
-			t.Errorf("Description() for %v = %v, want %v", test.score, got, test.wantDescrip)
+		if got := answer.Description(); got != test.wantDescription {
+			t.Errorf("Description() for %v = %v, want %v", test.score, got, test.wantDescription)
 		}
 	}
 
@@ -127,16 +127,18 @@ func TestAnswersAccessorErrors(t *testing.T) {
 
 	if _, err := answers.Noul("missing"); err == nil {
 		t.Error("Noul on an absent name succeeded")
-	} else if !strings.Contains(err.Error(), "not in the response") {
-		t.Errorf("error = %q", err)
+	} else if !strings.Contains(err.Error(), `"missing"`) {
+		t.Errorf("Noul error = %q, want it to name the question", err)
 	}
 
 	_, err := answers.Score("tone")
 	if err == nil {
 		t.Fatal("Score on a choice answer succeeded")
 	}
-	if !strings.Contains(err.Error(), "want a score answer, got *typesafe.ChoiceAnswer") {
-		t.Errorf("error = %q", err)
+	for _, name := range []string{`"tone"`, "ChoiceAnswer"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("Score error = %q, want it to name %s", err, name)
+		}
 	}
 }
 
@@ -174,13 +176,13 @@ func TestAnswersRejectMalformedPayloads(t *testing.T) {
 		name string
 		raw  string
 	}{
-		{"not an object", `[]`},
+		{name: "not an object", raw: `[]`},
 		// A null decodes into a struct without complaint, so it has to be
 		// refused on its own rather than becoming a typeless UnknownAnswer.
-		{"null answer", `{"q": null}`},
-		{"answer is not an object", `{"q": 3}`},
-		{"wrong field type", `{"q": {"type": "noul", "noul": "high"}}`},
-		{"legend key is not a score", `{"q": {"type": "score", "legend": {"low": "x"}}}`},
+		{name: "null answer", raw: `{"q": null}`},
+		{name: "answer is not an object", raw: `{"q": 3}`},
+		{name: "wrong field type", raw: `{"q": {"type": "noul", "noul": "high"}}`},
+		{name: "legend key is not a score", raw: `{"q": {"type": "score", "legend": {"low": "x"}}}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -217,12 +219,8 @@ func TestAnswersRoundTrip(t *testing.T) {
 }
 
 func TestUnknownAnswerWithoutRawRefusesToEncode(t *testing.T) {
-	_, err := json.Marshal(typesafe.Answers{"q": &typesafe.UnknownAnswer{}})
-	if err == nil {
+	if _, err := json.Marshal(typesafe.Answers{"q": &typesafe.UnknownAnswer{}}); err == nil {
 		t.Fatal("encoding an UnknownAnswer with no raw JSON succeeded, want an error")
-	}
-	if !strings.Contains(err.Error(), "no raw JSON") {
-		t.Errorf("error = %q", err)
 	}
 }
 

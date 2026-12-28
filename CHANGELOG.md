@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0 (2026-12-28)
+
+- **Migration:** `RetryPolicy.Delay` is removed. It took the random source that
+  only tests need; the client is its only caller. `RetryPolicy` still describes
+  the whole schedule.
+- Name the package once in every error. An error from a JSON codec or a
+  validation rule no longer repeats `typesafe: ` inside the one that reports it.
+- Name the call, not only the endpoint, when a successful response carries no
+  answers or no model list, and quote at most 200 characters of its body.
+
 ## v0.1.0 (2026-09-20)
 
 - Keep every type with all of its receiver methods. Consolidate `Client`

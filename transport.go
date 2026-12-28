@@ -33,7 +33,7 @@ type call struct {
 func (c *call) send(ctx context.Context) (Meta, error) {
 	logger := c.logger
 	for attempt := 0; ; attempt++ {
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil {
 			return Meta{}, errorf("%s: %w", c.tag, contextError(ctx))
 		}
 		retriesLeft := c.retry.MaxRetries - attempt
@@ -53,8 +53,8 @@ func (c *call) send(ctx context.Context) (Meta, error) {
 			if retriesLeft <= 0 || !c.retry.retriesError(err) {
 				return Meta{}, err
 			}
-			if err = c.backOff(ctx, attempt, retriesLeft, err.Error(), nil); err != nil {
-				return Meta{}, err
+			if backOffErr := c.backOff(ctx, attempt, retriesLeft, err.Error(), nil); backOffErr != nil {
+				return Meta{}, backOffErr
 			}
 			continue
 		}
@@ -72,8 +72,8 @@ func (c *call) send(ctx context.Context) (Meta, error) {
 		if retriesLeft <= 0 || !c.retry.RetriesStatus(meta.Status) {
 			return Meta{}, meta.apiError()
 		}
-		if err = c.backOff(ctx, attempt, retriesLeft, strconv.Itoa(meta.Status), meta.Header); err != nil {
-			return Meta{}, err
+		if backOffErr := c.backOff(ctx, attempt, retriesLeft, strconv.Itoa(meta.Status), meta.Header); backOffErr != nil {
+			return Meta{}, backOffErr
 		}
 	}
 }
@@ -159,7 +159,7 @@ func contextError(ctx context.Context) error {
 // backOff waits before the next attempt, and reports the caller's error if they
 // give up while it waits.
 func (c *call) backOff(ctx context.Context, attempt, retriesLeft int, reason string, header http.Header) error {
-	delay := c.retry.Delay(attempt, header, rand.Float64)
+	delay := c.retry.delay(attempt, header, rand.Float64)
 	c.logger.InfoContext(ctx, "retrying",
 		"request", c.tag, "retry", attempt+1, "of", attempt+retriesLeft, "in", delay, "after", reason)
 

@@ -10,19 +10,17 @@ import (
 	"time"
 )
 
-// errPrefix names this package in every error it reports, so that an error
-// arriving from deep in a caller's stack says where it came from. Every error
-// value and message below is built from it rather than spelling it again.
+// errPrefix names this package in the errors it hands to a caller, so that one
+// arriving from deep in a stack says where it came from.
 const errPrefix = "typesafe: "
 
 // ErrNoAPIKey reports that [NewClient] found no API key in either
 // [ClientOptions] or the environment.
 var ErrNoAPIKey = errors.New(errPrefix + "no API key")
 
-// errorf reports a failure that is this package's own rather than the service's:
-// a setting it refuses, a request it will not send, a response it cannot read.
-// None of them is worth a type of its own, but all of them owe the caller the
-// package name.
+// errorf builds an error that reaches the caller as it is. JSON codec methods
+// and validate methods return unprefixed errors instead, because the code that
+// calls them wraps the result.
 func errorf(format string, args ...any) error {
 	return fmt.Errorf(errPrefix+format, args...)
 }
@@ -37,11 +35,6 @@ func errorf(format string, args ...any) error {
 //
 // ErrServerError matches every status from 500 to 599, so an overloaded 529 is
 // caught alongside a plain 500.
-//
-// They are constants of an unexported type rather than error variables, because
-// a package-level var is writable by every importer, and one that reassigned it
-// would silently change how every other importer's [errors.Is] behaved. A
-// constant cannot be made to mean anything else.
 const (
 	ErrBadRequest statusClassError = iota + 1
 	ErrAuthentication
@@ -52,7 +45,9 @@ const (
 	ErrServerError
 )
 
-// A statusClassError is a response class that an [APIError] can be matched against.
+// A statusClassError is a response class that an [APIError] can be matched
+// against. Its values are constants, so no importer can reassign a sentinel and
+// change how [errors.Is] behaves for the others.
 type statusClassError uint8
 
 func (c statusClassError) Error() string {
@@ -100,8 +95,7 @@ func (e *APIError) Error() string {
 	return errPrefix + strconv.Itoa(e.Status) + " " + e.describe()
 }
 
-// Is matches the class sentinels above, so that a caller can ask about the
-// kind of failure without reaching for the status code.
+// Is matches the class sentinels, such as [ErrRateLimit].
 func (e *APIError) Is(target error) bool {
 	class, ok := target.(statusClassError)
 	return ok && class != 0 && e.class() == class
@@ -129,10 +123,6 @@ func (e *APIError) class() statusClassError {
 	return 0
 }
 
-// maxRawBodyInMessage bounds how much of an unrecognized body reaches the error
-// message. The full body stays available in [APIError.Body].
-const maxRawBodyInMessage = 200
-
 func (e *APIError) describe() string {
 	if detail := e.message(); detail != "" {
 		return detail
@@ -148,12 +138,18 @@ func (e *APIError) describe() string {
 		}
 		raw = string(encoded)
 	}
-	// Counted and cut in runes, so that truncating a body with non-ASCII text
-	// cannot leave half a character in the message.
-	if runes := []rune(raw); len(runes) > maxRawBodyInMessage {
-		return string(runes[:maxRawBodyInMessage]) + "…"
+	return excerpt(raw)
+}
+
+// maxBodyInMessage bounds, in characters, how much of a response body reaches an
+// error message.
+const maxBodyInMessage = 200
+
+func excerpt(body string) string {
+	if runes := []rune(body); len(runes) > maxBodyInMessage {
+		return string(runes[:maxBodyInMessage]) + "…"
 	}
-	return raw
+	return body
 }
 
 // RetryAfter reports the server's requested delay from the Retry-After or

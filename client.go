@@ -121,13 +121,9 @@ func NewClient(options *ClientOptions) (*Client, error) {
 		return nil, fmt.Errorf("%w: pass ClientOptions.APIKey or set %s", ErrNoAPIKey, EnvAPIKey)
 	}
 
-	baseURL := strings.TrimRight(fromCodeOrEnv(opts.BaseURL, EnvBaseURL, DefaultBaseURL), "/")
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, errorf("BaseURL is not an absolute URL with an http or https scheme")
-	}
-	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(baseURL, "#") {
-		return nil, errorf("BaseURL must be an API root without credentials, a query, or a fragment")
+	baseURL, err := parseBaseURL(fromCodeOrEnv(opts.BaseURL, EnvBaseURL, DefaultBaseURL))
+	if err != nil {
+		return nil, err
 	}
 
 	if opts.Timeout < 0 {
@@ -140,8 +136,8 @@ func NewClient(options *ClientOptions) (*Client, error) {
 
 	retry := DefaultRetryPolicy()
 	if opts.Retry != nil {
-		if err = opts.Retry.validate("Retry"); err != nil {
-			return nil, err
+		if retryErr := opts.Retry.validate(); retryErr != nil {
+			return nil, errorf("Retry.%w", retryErr)
 		}
 		retry = opts.Retry.clone()
 	}
@@ -171,6 +167,20 @@ func NewClient(options *ClientOptions) (*Client, error) {
 		httpClient:   &httpClient,
 		logger:       logger,
 	}, nil
+}
+
+// parseBaseURL checks an API root and drops its trailing slashes. Its errors do
+// not quote the URL, which may hold credentials.
+func parseBaseURL(raw string) (string, error) {
+	baseURL := strings.TrimRight(raw, "/")
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errorf("BaseURL is not an absolute URL with an http or https scheme")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(baseURL, "#") {
+		return "", errorf("BaseURL must be an API root without credentials, a query, or a fragment")
+	}
+	return baseURL, nil
 }
 
 // BaseURL reports the API root the client sends to, without a trailing slash.
@@ -208,34 +218,30 @@ func (c *Client) SystemOne(ctx context.Context, request *SystemOneRequest, optio
 	}
 
 	var result SystemOneResult
-	meta, err := c.do(ctx, http.MethodPost, "/v1/systemone", &payload, options, &result)
+	meta, err := c.do(ctx, systemOneEndpoint, &payload, options, &result)
 	if err != nil {
 		return nil, err
 	}
 	result.Meta = meta
-	if err = result.validate(); err != nil {
-		return nil, err
-	}
 	return &result, nil
 }
 
 // ListModels reports the models available to the account.
 func (c *Client) ListModels(ctx context.Context, options *RequestOptions) (*ModelList, error) {
 	var result ModelList
-	meta, err := c.do(ctx, http.MethodGet, "/v1/models", nil, options, &result)
+	meta, err := c.do(ctx, listModelsEndpoint, nil, options, &result)
 	if err != nil {
 		return nil, err
 	}
 	result.Meta = meta
-	if err = result.validate(); err != nil {
-		return nil, err
-	}
 	return &result, nil
 }
 
+type endpoint struct{ method, path string }
+
 // newCall resolves the settings of one call and encodes its body, so that a
 // refused setting or an unencodable request costs no network attempt.
-func (c *Client) newCall(method, path string, body any, options *RequestOptions) (*call, error) {
+func (c *Client) newCall(target endpoint, body any, options *RequestOptions) (*call, error) {
 	var opts RequestOptions
 	if options != nil {
 		opts = *options
@@ -251,8 +257,8 @@ func (c *Client) newCall(method, path string, body any, options *RequestOptions)
 
 	retry := c.retry
 	if opts.Retry != nil {
-		if err := opts.Retry.validate("RequestOptions.Retry"); err != nil {
-			return nil, err
+		if err := opts.Retry.validate(); err != nil {
+			return nil, errorf("RequestOptions.Retry.%w", err)
 		}
 		retry = opts.Retry.clone()
 	}
@@ -260,7 +266,8 @@ func (c *Client) newCall(method, path string, body any, options *RequestOptions)
 	var encoded []byte
 	if body != nil {
 		var err error
-		if encoded, err = json.Marshal(body); err != nil {
+		encoded, err = json.Marshal(body)
+		if err != nil {
 			return nil, errorf("encoding the request body: %w", err)
 		}
 	}
@@ -268,9 +275,9 @@ func (c *Client) newCall(method, path string, body any, options *RequestOptions)
 	return &call{
 		httpClient: c.httpClient,
 		logger:     c.logger,
-		tag:        fmt.Sprintf("#%d %s %s", c.requests.Add(1), method, path),
-		method:     method,
-		url:        c.baseURL + path,
+		tag:        fmt.Sprintf("#%d %s %s", c.requests.Add(1), target.method, target.path),
+		method:     target.method,
+		url:        c.baseURL + target.path,
 		body:       encoded,
 		baseHeader: c.requestHeader(opts.Header, encoded),
 		timeout:    timeout,
@@ -278,9 +285,13 @@ func (c *Client) newCall(method, path string, body any, options *RequestOptions)
 	}, nil
 }
 
+// A responseBody is what a successful response decodes into. Its validate method
+// rejects a body that decodes without holding what the endpoint promises.
+type responseBody interface{ validate() error }
+
 // do runs one API call to completion and decodes a successful response into out.
-func (c *Client) do(ctx context.Context, method, path string, body any, options *RequestOptions, out any) (Meta, error) {
-	call, err := c.newCall(method, path, body, options)
+func (c *Client) do(ctx context.Context, target endpoint, body any, options *RequestOptions, out responseBody) (Meta, error) {
+	call, err := c.newCall(target, body, options)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -288,8 +299,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, options 
 	if err != nil {
 		return Meta{}, err
 	}
-	if err = meta.decode(out); err != nil {
-		return meta, errorf("%s: decoding %s: %w", call.tag, meta.describe(), err)
+	if decodeErr := meta.decode(out); decodeErr != nil {
+		return Meta{}, errorf("%s: decoding %s: %w", call.tag, meta.describe(), decodeErr)
+	}
+	if validateErr := out.validate(); validateErr != nil {
+		return Meta{}, errorf("%s: %s %w: %s", call.tag, meta.describe(), validateErr, excerpt(string(meta.Body)))
 	}
 	return meta, nil
 }

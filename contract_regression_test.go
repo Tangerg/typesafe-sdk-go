@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -125,31 +124,6 @@ func TestRetryAfterOverflowIsNotADelay(t *testing.T) {
 			if delay, ok := apiErr.RetryAfter(); ok {
 				t.Errorf("%s=%s parsed as %s", name, value, delay)
 			}
-			policy := typesafe.DefaultRetryPolicy()
-			if delay := policy.Delay(0, header, func() float64 { return 0 }); delay != 500*time.Millisecond {
-				t.Errorf("%s=%s: delay = %s, want backoff", name, value, delay)
-			}
-		}
-	}
-}
-
-func TestRetryDelayAtIntegerBoundaries(t *testing.T) {
-	for _, test := range []struct {
-		initial time.Duration
-		cap     time.Duration
-		attempt int
-		want    time.Duration
-	}{
-		{2, 5, 1, 4},
-		{2, 5, 2, 5},
-		{math.MaxInt64, math.MaxInt64, 0, math.MaxInt64},
-		{time.Second, math.MaxInt64, 100, math.MaxInt64},
-		{0, time.Second, math.MaxInt, 0},
-	} {
-		policy := typesafe.DefaultRetryPolicy()
-		policy.BackoffInitial, policy.BackoffMax = test.initial, test.cap
-		if got := policy.Delay(test.attempt, nil, func() float64 { return 0 }); got != test.want {
-			t.Errorf("Delay(initial=%s, cap=%s, attempt=%d) = %s, want %s", test.initial, test.cap, test.attempt, got, test.want)
 		}
 	}
 }

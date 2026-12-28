@@ -1,7 +1,6 @@
 package typesafe_test
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -19,7 +18,7 @@ func TestWireRedirectsStayAtTheConfiguredEndpoint(t *testing.T) {
 	var received atomic.Int32
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		received.Add(1)
-		_ = json.NewEncoder(w).Encode(systemOneResponse)
+		_, _ = w.Write(mustJSON(systemOneResponse))
 	}))
 	t.Cleanup(destination.Close)
 	for _, status := range []int{301, 302, 303, 307, 308} {
@@ -113,7 +112,7 @@ func TestWireHeaders(t *testing.T) {
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Typesafe-Request-Id", "req_wire")
-		_ = json.NewEncoder(w).Encode(systemOneResponse)
+		_, _ = w.Write(mustJSON(systemOneResponse))
 	}, &typesafe.ClientOptions{
 		Header: http.Header{"authorization": {"bad"}, "X-Team": {"default"}},
 	})
@@ -171,7 +170,7 @@ func TestWireBodyIsResentOnRetry(t *testing.T) {
 			_, _ = w.Write([]byte(`{"detail":"busy"}`))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(systemOneResponse)
+		_, _ = w.Write(mustJSON(systemOneResponse))
 	}, &typesafe.ClientOptions{Retry: &fast})
 
 	if _, err := client.SystemOne(t.Context(),

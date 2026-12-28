@@ -3,6 +3,7 @@ package typesafe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -108,25 +109,25 @@ func (p RetryPolicy) retriesError(err error) bool {
 // validate rejects a policy that cannot be applied, so that a bad setting is
 // reported when the client or the call is configured rather than on the first
 // failure, which may be far away and rare.
-func (p RetryPolicy) validate(source string) error {
+func (p RetryPolicy) validate() error {
 	if p.MaxRetries < 0 {
-		return errorf("%s.MaxRetries must not be negative, got %d", source, p.MaxRetries)
+		return fmt.Errorf("MaxRetries must not be negative, got %d", p.MaxRetries)
 	}
 	if p.BackoffInitial < 0 {
-		return errorf("%s.BackoffInitial must not be negative, got %s", source, p.BackoffInitial)
+		return fmt.Errorf("BackoffInitial must not be negative, got %s", p.BackoffInitial)
 	}
 	if p.BackoffMax < 0 {
-		return errorf("%s.BackoffMax must not be negative, got %s", source, p.BackoffMax)
+		return fmt.Errorf("BackoffMax must not be negative, got %s", p.BackoffMax)
 	}
 	if math.IsNaN(p.BackoffJitter) || p.BackoffJitter < 0 || p.BackoffJitter > 1 {
-		return errorf("%s.BackoffJitter must be between 0 and 1, got %v", source, p.BackoffJitter)
+		return fmt.Errorf("BackoffJitter must be between 0 and 1, got %v", p.BackoffJitter)
 	}
 	if p.MaxRetryAfter < 0 {
-		return errorf("%s.MaxRetryAfter must not be negative, got %s", source, p.MaxRetryAfter)
+		return fmt.Errorf("MaxRetryAfter must not be negative, got %s", p.MaxRetryAfter)
 	}
 	for _, status := range p.HTTPStatuses {
 		if status < 100 || status > 999 {
-			return errorf("%s.HTTPStatuses must hold HTTP status codes, got %d", source, status)
+			return fmt.Errorf("HTTPStatuses must hold HTTP status codes, got %d", status)
 		}
 	}
 	return nil
@@ -139,17 +140,15 @@ func (p RetryPolicy) clone() RetryPolicy {
 	return p
 }
 
-// Delay reports how long to wait before a zero-based retry attempt, given the
-// response headers that prompted it, or nil when no response arrived.
+// delay reports how long to wait before a zero-based retry attempt, given the
+// response headers that prompted it, or nil when no response arrived. random
+// returns a value in [0, 1).
 //
 // A server-requested delay within the policy's ceiling is used exactly, on the
 // grounds that the server knows when it will be ready and jitter would only
 // make the client early. Everything else uses capped exponential backoff, from
 // which jitter is subtracted.
-//
-// random must return a value in [0, 1); pass [math/rand/v2.Float64] outside of
-// a test that needs a fixed delay.
-func (p RetryPolicy) Delay(attempt int, header http.Header, random func() float64) time.Duration {
+func (p RetryPolicy) delay(attempt int, header http.Header, random func() float64) time.Duration {
 	if p.RespectRetryAfter && header != nil {
 		if retryAfter, ok := parseRetryAfter(header, time.Now()); ok && retryAfter <= p.MaxRetryAfter {
 			return retryAfter

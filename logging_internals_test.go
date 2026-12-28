@@ -128,18 +128,18 @@ func TestRedact(t *testing.T) {
 		value string
 		want  string
 	}{
-		{"Authorization", "Bearer sk-abcdefghijkl", "Bearer ***ijkl"},
-		{"Authorization", "Bearer short", "Bearer ***"},
-		{"Proxy-Authorization", "Basic dXNlcjpwYXNzd29yZA==", "Basic ***ZA=="},
-		{"X-Api-Key", "abcdefghijklmnop", "***mnop"},
-		{"X-Api-Key", "tiny", "***"},
-		{"X-Api-Key", "private-key suffix", "***ffix"},
-		{"Authorization", "private-key suffix", "***ffix"},
-		{"Authorization", "bEaReR private-key", "bEaReR ***-key"},
-		{"Cookie", "session=abc; theme=dark", "***"},
-		{"Set-Cookie", "session=abc", "***"},
-		{"X-Trace", "trace-1", "trace-1"},
-		{"Content-Type", "application/json", "application/json"},
+		{name: "Authorization", value: "Bearer sk-abcdefghijkl", want: "Bearer ***ijkl"},
+		{name: "Authorization", value: "Bearer short", want: "Bearer ***"},
+		{name: "Proxy-Authorization", value: "Basic dXNlcjpwYXNzd29yZA==", want: "Basic ***ZA=="},
+		{name: "X-Api-Key", value: "abcdefghijklmnop", want: "***mnop"},
+		{name: "X-Api-Key", value: "tiny", want: "***"},
+		{name: "X-Api-Key", value: "private-key suffix", want: "***ffix"},
+		{name: "Authorization", value: "private-key suffix", want: "***ffix"},
+		{name: "Authorization", value: "bEaReR private-key", want: "bEaReR ***-key"},
+		{name: "Cookie", value: "session=abc; theme=dark", want: "***"},
+		{name: "Set-Cookie", value: "session=abc", want: "***"},
+		{name: "X-Trace", value: "trace-1", want: "trace-1"},
+		{name: "Content-Type", value: "application/json", want: "application/json"},
 	}
 	for _, test := range tests {
 		if got := redact(test.name, test.value); got != test.want {

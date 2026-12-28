@@ -2,6 +2,7 @@ package typesafe
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -184,7 +185,7 @@ func (a *UnknownAnswer) answer() {}
 // not interpret is one it has no business rewriting.
 func (a *UnknownAnswer) MarshalJSON() ([]byte, error) {
 	if len(a.Raw) == 0 {
-		return nil, errorf("an UnknownAnswer carries no raw JSON to encode")
+		return nil, errors.New("an UnknownAnswer carries no raw JSON to encode")
 	}
 	if _, err := readAnswerType(a.Raw); err != nil {
 		return nil, err
@@ -204,7 +205,7 @@ func (a *UnknownAnswer) UnmarshalJSON(data []byte) error {
 func (a *Answers) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return errorf("decoding answers: %w", err)
+		return fmt.Errorf("decoding answers: %w", err)
 	}
 	if raw == nil {
 		*a = nil
@@ -214,7 +215,7 @@ func (a *Answers) UnmarshalJSON(data []byte) error {
 	for name, message := range raw {
 		answer, err := unmarshalAnswer(message)
 		if err != nil {
-			return errorf("answer %q: %w", name, err)
+			return fmt.Errorf("answer %q: %w", name, err)
 		}
 		answers[name] = answer
 	}
@@ -238,8 +239,8 @@ func unmarshalAnswer(message json.RawMessage) (Answer, error) {
 	default:
 		return &UnknownAnswer{Raw: message}, nil
 	}
-	if err = json.Unmarshal(message, answer); err != nil {
-		return nil, fmt.Errorf("decoding a %s answer: %w", typ, err)
+	if decodeErr := json.Unmarshal(message, answer); decodeErr != nil {
+		return nil, fmt.Errorf("decoding a %s answer: %w", typ, decodeErr)
 	}
 	return answer, nil
 }
@@ -252,7 +253,7 @@ func readAnswerType(data []byte) (string, error) {
 		return "", fmt.Errorf("reading the answer type: %w", err)
 	}
 	if head.Type == "" {
-		return "", errorf("an answer requires a nonempty type")
+		return "", errors.New("an answer requires a nonempty type")
 	}
 	return head.Type, nil
 }
@@ -267,11 +268,11 @@ func unmarshalKnownAnswer(data []byte, want string, out any, required ...string)
 		return fmt.Errorf("reading the answer type: %w", err)
 	}
 	if typ != want {
-		return errorf("want a %s answer, got type %q", want, typ)
+		return fmt.Errorf("want a %s answer, got type %q", want, typ)
 	}
 	for _, field := range required {
 		if value := fields[field]; len(value) == 0 || string(value) == "null" {
-			return errorf("%s answer requires a non-null %q", want, field)
+			return fmt.Errorf("%s answer requires a non-null %q", want, field)
 		}
 	}
 	return decodeJSON(data, out)

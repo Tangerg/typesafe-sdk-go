@@ -148,25 +148,25 @@ func TestRetryDelayBackoff(t *testing.T) {
 		4 * time.Second, 5 * time.Second, 5 * time.Second,
 	}
 	for attempt, wantDelay := range want {
-		if got := policy.Delay(attempt, nil, noJitter); got != wantDelay {
-			t.Errorf("Delay(%d) = %s, want %s", attempt, got, wantDelay)
+		if got := policy.delay(attempt, nil, noJitter); got != wantDelay {
+			t.Errorf("delay(%d) = %s, want %s", attempt, got, wantDelay)
 		}
 	}
 }
 
 func TestRetryDelayJitter(t *testing.T) {
 	policy := DefaultRetryPolicy()
-	if got := policy.Delay(0, nil, fullJitter); got != 375*time.Millisecond {
-		t.Errorf("Delay with full jitter = %s, want 375ms", got)
+	if got := policy.delay(0, nil, fullJitter); got != 375*time.Millisecond {
+		t.Errorf("delay with full jitter = %s, want 375ms", got)
 	}
 	half := func() float64 { return 0.5 }
-	if got := policy.Delay(1, nil, half); got != 875*time.Millisecond {
-		t.Errorf("Delay with half jitter = %s, want 875ms", got)
+	if got := policy.delay(1, nil, half); got != 875*time.Millisecond {
+		t.Errorf("delay with half jitter = %s, want 875ms", got)
 	}
 
 	policy.BackoffJitter = 0
-	if got := policy.Delay(0, nil, fullJitter); got != 500*time.Millisecond {
-		t.Errorf("Delay with no jitter = %s, want 500ms", got)
+	if got := policy.delay(0, nil, fullJitter); got != 500*time.Millisecond {
+		t.Errorf("delay with no jitter = %s, want 500ms", got)
 	}
 }
 
@@ -174,37 +174,48 @@ func TestRetryDelayHonorsRetryAfter(t *testing.T) {
 	policy := DefaultRetryPolicy()
 	// A server-requested delay is used exactly: jitter would only make the
 	// client early.
-	if got := policy.Delay(0, header("Retry-After", "2"), fullJitter); got != 2*time.Second {
-		t.Errorf("Delay = %s, want 2s", got)
+	if got := policy.delay(0, header("Retry-After", "2"), fullJitter); got != 2*time.Second {
+		t.Errorf("delay = %s, want 2s", got)
 	}
-	if got := policy.Delay(3, header("Retry-After-Ms", "10"), fullJitter); got != 10*time.Millisecond {
-		t.Errorf("Delay = %s, want 10ms", got)
+	if got := policy.delay(3, header("Retry-After-Ms", "10"), fullJitter); got != 10*time.Millisecond {
+		t.Errorf("delay = %s, want 10ms", got)
 	}
 
 	// Beyond the ceiling, backoff wins: the call should not park for an hour
 	// because a server said so.
-	if got := policy.Delay(0, header("Retry-After", "61"), noJitter); got != 500*time.Millisecond {
-		t.Errorf("Delay past the ceiling = %s, want the backoff", got)
+	if got := policy.delay(0, header("Retry-After", "61"), noJitter); got != 500*time.Millisecond {
+		t.Errorf("delay past the ceiling = %s, want the backoff", got)
 	}
-	if got := policy.Delay(0, header("Retry-After", "60"), noJitter); got != time.Minute {
-		t.Errorf("Delay at the ceiling = %s, want 60s", got)
+	if got := policy.delay(0, header("Retry-After", "60"), noJitter); got != time.Minute {
+		t.Errorf("delay at the ceiling = %s, want 60s", got)
 	}
-	if got := policy.Delay(0, header("Retry-After-Ms", "60001"), fullJitter); got != 375*time.Millisecond {
-		t.Errorf("Delay past the ceiling = %s, want the jittered backoff", got)
+	if got := policy.delay(0, header("Retry-After-Ms", "60001"), fullJitter); got != 375*time.Millisecond {
+		t.Errorf("delay past the ceiling = %s, want the jittered backoff", got)
 	}
 
 	policy.RespectRetryAfter = false
-	if got := policy.Delay(0, header("Retry-After", "2"), noJitter); got != 500*time.Millisecond {
-		t.Errorf("Delay ignoring Retry-After = %s, want the backoff", got)
+	if got := policy.delay(0, header("Retry-After", "2"), noJitter); got != 500*time.Millisecond {
+		t.Errorf("delay ignoring Retry-After = %s, want the backoff", got)
 	}
 
 	policy = DefaultRetryPolicy()
 	policy.MaxRetryAfter = time.Second
-	if got := policy.Delay(0, header("Retry-After", "1"), noJitter); got != time.Second {
-		t.Errorf("Delay = %s, want 1s", got)
+	if got := policy.delay(0, header("Retry-After", "1"), noJitter); got != time.Second {
+		t.Errorf("delay = %s, want 1s", got)
 	}
-	if got := policy.Delay(0, header("Retry-After", "2"), noJitter); got != 500*time.Millisecond {
-		t.Errorf("Delay = %s, want the backoff", got)
+	if got := policy.delay(0, header("Retry-After", "2"), noJitter); got != 500*time.Millisecond {
+		t.Errorf("delay = %s, want the backoff", got)
+	}
+}
+
+func TestRetryDelayIgnoresAnOverflowingRetryAfter(t *testing.T) {
+	policy := DefaultRetryPolicy()
+	for _, name := range []string{"Retry-After", "Retry-After-Ms"} {
+		for _, value := range []string{"1e100", "9223372036854775808"} {
+			if got := policy.delay(0, header(name, value), noJitter); got != 500*time.Millisecond {
+				t.Errorf("delay with %s=%s = %s, want the backoff", name, value, got)
+			}
+		}
 	}
 }
 
@@ -219,12 +230,12 @@ func TestRetryDelayUsesPolicyShape(t *testing.T) {
 		350 * time.Millisecond, 350 * time.Millisecond,
 	}
 	for attempt, wantDelay := range want {
-		if got := policy.Delay(attempt, nil, noJitter); got != wantDelay {
-			t.Errorf("Delay(%d) = %s, want %s", attempt, got, wantDelay)
+		if got := policy.delay(attempt, nil, noJitter); got != wantDelay {
+			t.Errorf("delay(%d) = %s, want %s", attempt, got, wantDelay)
 		}
 	}
-	if got := policy.Delay(0, nil, fullJitter); got != 50*time.Millisecond {
-		t.Errorf("Delay with full jitter = %s, want 50ms", got)
+	if got := policy.delay(0, nil, fullJitter); got != 50*time.Millisecond {
+		t.Errorf("delay with full jitter = %s, want 50ms", got)
 	}
 }
 
@@ -236,14 +247,37 @@ func TestRetryDelayDoesNotOverflow(t *testing.T) {
 	policy.BackoffInitial = time.Second
 	policy.BackoffMax = math.MaxInt64
 	for attempt := range 100 {
-		if got := policy.Delay(attempt, nil, noJitter); got < 0 {
-			t.Fatalf("Delay(%d) = %s, want a delay that is not negative", attempt, got)
+		if got := policy.delay(attempt, nil, noJitter); got < 0 {
+			t.Fatalf("delay(%d) = %s, want a delay that is not negative", attempt, got)
 		}
 	}
 	// A cap of zero is a policy that does not wait, not one that waits forever.
 	policy.BackoffMax = 0
-	if got := policy.Delay(5, nil, noJitter); got != 0 {
-		t.Errorf("Delay with a zero cap = %s, want none", got)
+	if got := policy.delay(5, nil, noJitter); got != 0 {
+		t.Errorf("delay with a zero cap = %s, want none", got)
+	}
+}
+
+func TestRetryDelayAtIntegerBoundaries(t *testing.T) {
+	tests := []struct {
+		backoffInitial time.Duration
+		backoffMax     time.Duration
+		attempt        int
+		want           time.Duration
+	}{
+		{backoffInitial: 2, backoffMax: 5, attempt: 1, want: 4},
+		{backoffInitial: 2, backoffMax: 5, attempt: 2, want: 5},
+		{backoffInitial: math.MaxInt64, backoffMax: math.MaxInt64, attempt: 0, want: math.MaxInt64},
+		{backoffInitial: time.Second, backoffMax: math.MaxInt64, attempt: 100, want: math.MaxInt64},
+		{backoffInitial: 0, backoffMax: time.Second, attempt: math.MaxInt, want: 0},
+	}
+	for _, test := range tests {
+		policy := DefaultRetryPolicy()
+		policy.BackoffInitial, policy.BackoffMax = test.backoffInitial, test.backoffMax
+		if got := policy.delay(test.attempt, nil, noJitter); got != test.want {
+			t.Errorf("delay(%d) with initial %s and max %s = %s, want %s",
+				test.attempt, test.backoffInitial, test.backoffMax, got, test.want)
+		}
 	}
 }
 

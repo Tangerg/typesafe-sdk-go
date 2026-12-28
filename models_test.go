@@ -2,7 +2,7 @@ package typesafe_test
 
 import (
 	"net/http"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,7 +25,7 @@ func TestListModels(t *testing.T) {
 	want := []typesafe.ModelCard{
 		{Name: "jev-1.13", Description: "the current model", ReleaseDate: "2026-07-01"},
 	}
-	if !reflect.DeepEqual(list.Models, want) {
+	if !slices.Equal(list.Models, want) {
 		t.Errorf("Models = %+v, want %+v", list.Models, want)
 	}
 	if list.Meta.Status != http.StatusOK {
@@ -35,7 +35,7 @@ func TestListModels(t *testing.T) {
 
 func TestModelListNames(t *testing.T) {
 	list := &typesafe.ModelList{Models: []typesafe.ModelCard{{Name: "a"}, {Name: "b"}}}
-	if got := list.Names(); !reflect.DeepEqual(got, []string{"a", "b"}) {
+	if got := list.Names(); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("Names() = %v", got)
 	}
 	if got := (&typesafe.ModelList{}).Names(); len(got) != 0 {

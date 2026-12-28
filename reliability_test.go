@@ -309,15 +309,15 @@ func TestRetryPolicyValidatesEveryField(t *testing.T) {
 	tests := []struct {
 		name  string
 		spoil func(*typesafe.RetryPolicy)
-		want  string
+		field string
 	}{
-		{"MaxRetries", func(p *typesafe.RetryPolicy) { p.MaxRetries = -1 }, "MaxRetries must not be negative"},
-		{"BackoffInitial", func(p *typesafe.RetryPolicy) { p.BackoffInitial = -time.Second }, "BackoffInitial must not be negative"},
-		{"BackoffMax", func(p *typesafe.RetryPolicy) { p.BackoffMax = -time.Second }, "BackoffMax must not be negative"},
-		{"BackoffJitter low", func(p *typesafe.RetryPolicy) { p.BackoffJitter = -0.1 }, "BackoffJitter must be between 0 and 1"},
-		{"BackoffJitter high", func(p *typesafe.RetryPolicy) { p.BackoffJitter = 1.1 }, "BackoffJitter must be between 0 and 1"},
-		{"MaxRetryAfter", func(p *typesafe.RetryPolicy) { p.MaxRetryAfter = -time.Second }, "MaxRetryAfter must not be negative"},
-		{"HTTPStatuses", func(p *typesafe.RetryPolicy) { p.HTTPStatuses = []int{99} }, "HTTPStatuses must hold HTTP status codes"},
+		{"MaxRetries", func(p *typesafe.RetryPolicy) { p.MaxRetries = -1 }, "MaxRetries"},
+		{"BackoffInitial", func(p *typesafe.RetryPolicy) { p.BackoffInitial = -time.Second }, "BackoffInitial"},
+		{"BackoffMax", func(p *typesafe.RetryPolicy) { p.BackoffMax = -time.Second }, "BackoffMax"},
+		{"BackoffJitter low", func(p *typesafe.RetryPolicy) { p.BackoffJitter = -0.1 }, "BackoffJitter"},
+		{"BackoffJitter high", func(p *typesafe.RetryPolicy) { p.BackoffJitter = 1.1 }, "BackoffJitter"},
+		{"MaxRetryAfter", func(p *typesafe.RetryPolicy) { p.MaxRetryAfter = -time.Second }, "MaxRetryAfter"},
+		{"HTTPStatuses", func(p *typesafe.RetryPolicy) { p.HTTPStatuses = []int{99} }, "HTTPStatuses"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -330,11 +330,8 @@ func TestRetryPolicyValidatesEveryField(t *testing.T) {
 			if err == nil {
 				t.Fatal("NewClient accepted the policy")
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Errorf("NewClient error = %q, want it to mention %q", err, test.want)
-			}
-			if !strings.Contains(err.Error(), "Retry.") {
-				t.Errorf("NewClient error = %q, want it to name where the policy came from", err)
+			if setting := "Retry." + test.field; !strings.Contains(err.Error(), setting) {
+				t.Errorf("NewClient error = %q, want it to name %s", err, setting)
 			}
 
 			client, _ := newTestClient(t, always(http.StatusOK, map[string]any{"models": []any{}}), nil)
@@ -342,8 +339,8 @@ func TestRetryPolicyValidatesEveryField(t *testing.T) {
 			if err == nil {
 				t.Fatal("the per-call policy was accepted")
 			}
-			if !strings.Contains(err.Error(), "RequestOptions.Retry.") {
-				t.Errorf("per-call error = %q, want it to name where the policy came from", err)
+			if setting := "RequestOptions.Retry." + test.field; !strings.Contains(err.Error(), setting) {
+				t.Errorf("ListModels error = %q, want it to name %s", err, setting)
 			}
 		})
 	}

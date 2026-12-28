@@ -1,6 +1,13 @@
 package typesafe
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+)
+
+var systemOneEndpoint = endpoint{method: http.MethodPost, path: "/v1/systemone"}
 
 // A SystemOneRequest asks named questions about a piece of state.
 type SystemOneRequest struct {
@@ -27,8 +34,10 @@ type SystemOneRequest struct {
 // including Extra collisions. Call it when assembling a request separately
 // from sending it. Custom JSON marshalers must be safe to call again.
 func (r *SystemOneRequest) Validate() error {
-	_, err := r.MarshalJSON()
-	return err
+	if _, err := r.MarshalJSON(); err != nil {
+		return errorf("%w", err)
+	}
+	return nil
 }
 
 // MarshalJSON validates the encoded request and merges [SystemOneRequest.Extra].
@@ -37,7 +46,7 @@ func (r *SystemOneRequest) Validate() error {
 // the only statement of what this request sends.
 func (r *SystemOneRequest) MarshalJSON() ([]byte, error) {
 	if r == nil {
-		return nil, errorf("a request is required")
+		return nil, errors.New("a request is required")
 	}
 	type wire SystemOneRequest
 	encoded, err := json.Marshal((*wire)(r))
@@ -45,11 +54,11 @@ func (r *SystemOneRequest) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	var decoded wireSystemOneRequest
-	if err = decodeJSON(encoded, &decoded); err != nil {
-		return nil, errorf("decoding request: %w", err)
+	if decodeErr := decodeJSON(encoded, &decoded); decodeErr != nil {
+		return nil, fmt.Errorf("decoding request: %w", decodeErr)
 	}
-	if err = decoded.validate(); err != nil {
-		return nil, err
+	if validateErr := decoded.validate(); validateErr != nil {
+		return nil, validateErr
 	}
 	if len(r.Extra) != 0 {
 		return r.mergeExtra(encoded)
@@ -64,11 +73,11 @@ func (r *SystemOneRequest) mergeExtra(encoded []byte) ([]byte, error) {
 	}
 	for key, value := range r.Extra {
 		if _, taken := merged[key]; taken {
-			return nil, errorf("Extra key %q collides with a request field", key)
+			return nil, fmt.Errorf("the Extra key %q collides with a request field", key)
 		}
 		raw, err := json.Marshal(value)
 		if err != nil {
-			return nil, errorf("encoding Extra key %q: %w", key, err)
+			return nil, fmt.Errorf("encoding the Extra key %q: %w", key, err)
 		}
 		merged[key] = raw
 	}
@@ -84,10 +93,10 @@ type wireSystemOneRequest struct {
 
 func (r wireSystemOneRequest) validate() error {
 	if r.State == nil {
-		return errorf("State is required; the service refuses a null state")
+		return errors.New("a non-null State is required")
 	}
 	if _, err := entrySize(r.State); err != nil {
-		return errorf("State: %w", err)
+		return fmt.Errorf("invalid State: %w", err)
 	}
 	return r.Questions.validate()
 }
@@ -108,7 +117,7 @@ type SystemOneResult struct {
 func (r *SystemOneResult) validate() error {
 	// An empty set of answers is a broken response, even with a 2xx status.
 	if len(r.Answers) == 0 {
-		return errorf("POST /v1/systemone: %s carried no answers: %s", r.Meta.describe(), r.Meta.Body)
+		return errors.New("carries no answers")
 	}
 	return nil
 }

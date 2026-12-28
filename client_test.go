@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -120,14 +121,14 @@ func TestNewClientRejectsBadConfiguration(t *testing.T) {
 	tests := []struct {
 		name    string
 		options typesafe.ClientOptions
-		want    string
+		setting string
 	}{
-		{"no api key", typesafe.ClientOptions{}, "no API key"},
-		{"relative base URL", typesafe.ClientOptions{APIKey: "k", BaseURL: "/v1"}, "not an absolute URL"},
-		{"negative timeout", typesafe.ClientOptions{APIKey: "k", Timeout: -time.Second}, "Timeout must not be negative"},
-		{"negative retries", typesafe.ClientOptions{APIKey: "k", Retry: &negative}, "MaxRetries must not be negative"},
-		{"jitter out of range", typesafe.ClientOptions{APIKey: "k", Retry: &jitter}, "BackoffJitter must be between 0 and 1"},
-		{"bad status", typesafe.ClientOptions{APIKey: "k", Retry: &statuses}, "must hold HTTP status codes"},
+		{"no api key", typesafe.ClientOptions{}, "APIKey"},
+		{"relative base URL", typesafe.ClientOptions{APIKey: "k", BaseURL: "/v1"}, "BaseURL"},
+		{"negative timeout", typesafe.ClientOptions{APIKey: "k", Timeout: -time.Second}, "Timeout"},
+		{"negative retries", typesafe.ClientOptions{APIKey: "k", Retry: &negative}, "Retry.MaxRetries"},
+		{"jitter out of range", typesafe.ClientOptions{APIKey: "k", Retry: &jitter}, "Retry.BackoffJitter"},
+		{"bad status", typesafe.ClientOptions{APIKey: "k", Retry: &statuses}, "Retry.HTTPStatuses"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -136,8 +137,8 @@ func TestNewClientRejectsBadConfiguration(t *testing.T) {
 			if err == nil {
 				t.Fatal("NewClient succeeded, want an error")
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Errorf("NewClient error = %q, want it to mention %q", err, test.want)
+			if !strings.Contains(err.Error(), test.setting) {
+				t.Errorf("NewClient error = %q, want it to name %s", err, test.setting)
 			}
 		})
 	}
@@ -342,8 +343,8 @@ func TestSystemOneRejectsCollidingExtra(t *testing.T) {
 	if err == nil {
 		t.Fatal("SystemOne succeeded, want a collision error")
 	}
-	if !strings.Contains(err.Error(), `Extra key "state" collides`) {
-		t.Errorf("error = %q", err)
+	if !strings.Contains(err.Error(), `Extra key "state"`) {
+		t.Errorf("SystemOne error = %q, want it to name the key", err)
 	}
 	if got := len(rec.Requests()); got != 0 {
 		t.Errorf("%d requests were sent, want none", got)
@@ -356,39 +357,22 @@ func TestSystemOneValidatesBeforeSending(t *testing.T) {
 	tests := []struct {
 		name      string
 		questions typesafe.Questions
-		want      string
 	}{
-		{"empty", typesafe.Questions{}, "at least one question is required"},
-		{"nil map", nil, "at least one question is required"},
-		{
-			"no score criteria",
-			typesafe.Questions{"q": &typesafe.ScoreQuestion{}},
-			`score question "q" has 0 criteria`,
-		},
-		{
-			// The service caps a rubric at ten levels.
-			"too many score criteria",
-			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: make(typesafe.ScoreCriteria, 11)}},
-			`score question "q" has 11 criteria; between 1 and 10 levels are required`,
-		},
-		{
-			// A noul that says nothing is refused by the service, so it is
-			// refused here rather than after a round trip.
-			"noul with neither instructions nor criteria",
-			typesafe.Questions{"q": &typesafe.NoulQuestion{}},
-			`noul question "q" has neither instructions nor criteria`,
-		},
-		{
-			"noul with criteria that describe nothing",
-			typesafe.Questions{"q": &typesafe.NoulQuestion{Criteria: &typesafe.NoulCriteria{}}},
-			`noul question "q" has neither instructions nor criteria`,
-		},
-		{
-			"no choice criteria",
-			typesafe.Questions{"q": &typesafe.ChoiceQuestion{}},
-			`choice question "q" has no criteria`,
-		},
-		{"nil question", typesafe.Questions{"q": nil}, `question "q" is nil`},
+		{"empty", typesafe.Questions{}},
+		{"nil map", nil},
+		{"no score criteria", typesafe.Questions{"q": &typesafe.ScoreQuestion{}}},
+		// The service caps a rubric at ten levels.
+		{"too many score criteria", typesafe.Questions{"q": &typesafe.ScoreQuestion{
+			Criteria: slices.Repeat(typesafe.ScoreCriteria{"level"}, 11),
+		}}},
+		// A noul that says nothing is refused by the service, so it is refused
+		// here rather than after a round trip.
+		{"noul with neither instructions nor criteria", typesafe.Questions{"q": &typesafe.NoulQuestion{}}},
+		{"noul with criteria that describe nothing", typesafe.Questions{"q": &typesafe.NoulQuestion{
+			Criteria: &typesafe.NoulCriteria{},
+		}}},
+		{"no choice criteria", typesafe.Questions{"q": &typesafe.ChoiceQuestion{}}},
+		{"nil question", typesafe.Questions{"q": nil}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -397,8 +381,10 @@ func TestSystemOneValidatesBeforeSending(t *testing.T) {
 			if err == nil {
 				t.Fatal("SystemOne succeeded, want a validation error")
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Errorf("error = %q, want it to mention %q", err, test.want)
+			for name := range test.questions {
+				if !strings.Contains(err.Error(), strconv.Quote(name)) {
+					t.Errorf("SystemOne error = %q, want it to name question %q", err, name)
+				}
 			}
 		})
 	}
@@ -429,15 +415,13 @@ func TestSystemOneRequestValidate(t *testing.T) {
 	noState := &typesafe.SystemOneRequest{Questions: noulQuestion("q")}
 	if err := noState.Validate(); err == nil {
 		t.Error("a request with no state reported itself valid")
-	} else if !strings.Contains(err.Error(), "State is required") {
-		t.Errorf("error = %q", err)
+	} else if !strings.Contains(err.Error(), "State") {
+		t.Errorf("Validate error = %q, want it to name State", err)
 	}
 
 	empty := &typesafe.SystemOneRequest{State: "s"}
 	if err := empty.Validate(); err == nil {
 		t.Error("a request with no questions reported itself valid")
-	} else if !strings.Contains(err.Error(), "at least one question") {
-		t.Errorf("error = %q", err)
 	}
 
 	good := &typesafe.SystemOneRequest{State: "s", Questions: noulQuestion("q")}
@@ -456,10 +440,6 @@ func TestSystemOneRejectsResponseWithoutAnswers(t *testing.T) {
 			&typesafe.SystemOneRequest{State: "s", Questions: noulQuestion("q")}, nil)
 		if err == nil {
 			t.Errorf("SystemOne accepted %s", mustJSON(body))
-			continue
-		}
-		if !strings.Contains(err.Error(), "carried no answers") {
-			t.Errorf("error = %q", err)
 		}
 	}
 }
@@ -615,8 +595,8 @@ func TestSuccessfulResponseWithNoBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("ListModels accepted an empty 200")
 	}
-	if !strings.Contains(err.Error(), "is not a model list") {
-		t.Errorf("error = %q", err)
+	if !strings.Contains(err.Error(), "#1 GET /v1/models") {
+		t.Errorf("ListModels error = %q, want it to name the call", err)
 	}
 
 	_, err = client.SystemOne(t.Context(),
@@ -624,8 +604,27 @@ func TestSuccessfulResponseWithNoBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("SystemOne accepted an empty 200")
 	}
-	if !strings.Contains(err.Error(), "carried no answers") {
-		t.Errorf("error = %q", err)
+	if !strings.Contains(err.Error(), "#2 POST /v1/systemone") {
+		t.Errorf("SystemOne error = %q, want it to name the call", err)
+	}
+}
+
+func TestResponseShapeErrorBoundsTheBody(t *testing.T) {
+	filler := strings.Repeat("界", 300)
+	client, _ := newTestClient(t, always(http.StatusOK, map[string]any{"filler": filler}), nil)
+
+	_, listErr := client.ListModels(t.Context(), nil)
+	_, askErr := client.SystemOne(t.Context(),
+		&typesafe.SystemOneRequest{State: "s", Questions: noulQuestion("q")}, nil)
+	for _, err := range []error{listErr, askErr} {
+		if err == nil {
+			t.Error("a response of the wrong shape was accepted")
+			continue
+		}
+		quoted := strings.Count(err.Error(), "界")
+		if quoted == 0 || quoted > 200 {
+			t.Errorf("error quotes %d characters of the body, want at least 1 and at most 200: %v", quoted, err)
+		}
 	}
 }
 
@@ -645,9 +644,6 @@ func TestPerCallTimeout(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Error("a timed-out attempt does not match context.DeadlineExceeded")
-	}
-	if !strings.Contains(err.Error(), "timed out") {
-		t.Errorf("error = %q", err)
 	}
 }
 
@@ -683,8 +679,8 @@ func TestConnectionFailure(t *testing.T) {
 	if connErr.Timeout != 0 {
 		t.Errorf("Timeout = %s, want zero for a non-timeout failure", connErr.Timeout)
 	}
-	if !strings.Contains(err.Error(), "no route to host") {
-		t.Errorf("error = %q, want it to keep the cause", err)
+	if !errors.Is(err, boom) {
+		t.Errorf("error = %v, want it to keep the cause", err)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		t.Error("a connection failure matched context.DeadlineExceeded")

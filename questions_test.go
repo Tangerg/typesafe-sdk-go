@@ -90,35 +90,13 @@ func TestQuestionsValidate(t *testing.T) {
 	tests := []struct {
 		name      string
 		questions typesafe.Questions
-		want      string
 	}{
-		{"nil", nil, "at least one question is required"},
-		{"empty", typesafe.Questions{}, "at least one question is required"},
-		{"nil value", typesafe.Questions{"q": nil}, `question "q" is nil`},
-		{
-			// A typed nil is worth catching: it encodes as a bare null, which
-			// the service would reject with a 422 far from the mistake.
-			"nil typed value",
-			typesafe.Questions{"q": (*typesafe.ScoreQuestion)(nil)},
-			`question "q" is nil`,
-		},
-		{
-			"empty rubric",
-			typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{}}},
-			`score question "q" has 0 criteria`,
-		},
-		{
-			// The service refuses an unnamed question, and an answer could not
-			// be looked up under a name that is not there.
-			"empty question name",
-			typesafe.Questions{"": &typesafe.NoulQuestion{Instructions: "?"}},
-			"a question name is empty",
-		},
-		{
-			"no labels",
-			typesafe.Questions{"q": &typesafe.ChoiceQuestion{}},
-			`choice question "q" has no criteria`,
-		},
+		{"nil value", typesafe.Questions{"q": nil}},
+		// A typed nil is worth catching: it encodes as a bare null, which the
+		// service would reject with a 422 far from the mistake.
+		{"nil typed value", typesafe.Questions{"q": (*typesafe.ScoreQuestion)(nil)}},
+		{"empty rubric", typesafe.Questions{"q": &typesafe.ScoreQuestion{Criteria: typesafe.ScoreCriteria{}}}},
+		{"no labels", typesafe.Questions{"q": &typesafe.ChoiceQuestion{}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -126,10 +104,22 @@ func TestQuestionsValidate(t *testing.T) {
 			if err == nil {
 				t.Fatal("Validate succeeded, want an error")
 			}
-			if !strings.Contains(err.Error(), test.want) {
-				t.Errorf("Validate error = %q, want it to mention %q", err, test.want)
+			if !strings.Contains(err.Error(), `"q"`) {
+				t.Errorf("Validate error = %q, want it to name the question", err)
 			}
 		})
+	}
+
+	for _, unnamed := range []typesafe.Questions{
+		nil,
+		{},
+		// The service refuses an unnamed question, and an answer could not be
+		// looked up under a name that is not there.
+		{"": &typesafe.NoulQuestion{Instructions: "?"}},
+	} {
+		if err := unnamed.Validate(); err == nil {
+			t.Errorf("Validate accepted %#v", unnamed)
+		}
 	}
 
 	valid := typesafe.Questions{

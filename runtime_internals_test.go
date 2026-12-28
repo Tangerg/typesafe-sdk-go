@@ -27,10 +27,10 @@ func TestReadEnv(t *testing.T) {
 		want  string
 		ok    bool
 	}{
-		{"value", "value", true},
-		{"  padded  ", "padded", true},
-		{"", "", false},
-		{"   ", "", false},
+		{value: "value", want: "value", ok: true},
+		{value: "  padded  ", want: "padded", ok: true},
+		{value: "", want: "", ok: false},
+		{value: "   ", want: "", ok: false},
 	}
 	for _, test := range tests {
 		t.Setenv(EnvBaseURL, test.value)

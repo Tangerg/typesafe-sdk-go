@@ -17,27 +17,27 @@ import (
 // offline and print the same thing every time. Point a real client at
 // [typesafe.DefaultBaseURL] instead, which is where a client with no BaseURL
 // goes.
-func stubService(answer func(request map[string]any) any) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&request)
+func stubService(response any) *httptest.Server {
+	body, err := json.Marshal(response)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(answer(request))
+		_, _ = w.Write(body)
 	}))
 }
 
 func Example() {
-	service := stubService(func(map[string]any) any {
-		return map[string]any{
-			"model": "jev-1.13",
-			"answers": map[string]any{
-				"category": map[string]any{
-					"type": "choice", "choice": "billing", "confidence": 0.94,
-					"probabilities": map[string]float64{"billing": 0.92, "technical": 0.05, "other": 0.03},
-				},
+	service := stubService(map[string]any{
+		"model": "jev-1.13",
+		"answers": map[string]any{
+			"category": map[string]any{
+				"type": "choice", "choice": "billing", "confidence": 0.94,
+				"probabilities": map[string]float64{"billing": 0.92, "technical": 0.05, "other": 0.03},
 			},
-			"usage": map[string]any{"input_tokens": 41, "output_tokens": 3},
-		}
+		},
+		"usage": map[string]any{"input_tokens": 41, "output_tokens": 3},
 	})
 	defer service.Close()
 
@@ -79,23 +79,21 @@ func Example() {
 // parallel and in isolation, so keep each one atomic and combine the answers in
 // your own code rather than in a longer instruction.
 func ExampleClient_SystemOne() {
-	service := stubService(func(map[string]any) any {
-		return map[string]any{
-			"model": "jev-1.13",
-			"answers": map[string]any{
-				"isBilling": map[string]any{"type": "noul", "noul": 0.97},
-				"tone": map[string]any{
-					"type": "choice", "choice": "frustrated", "confidence": 0.81,
-					"probabilities": map[string]float64{"calm": 0.04, "frustrated": 0.79, "angry": 0.17},
-				},
-				"urgency": map[string]any{
-					"type": "score", "score": 2.6, "confidence": 0.7,
-					"legend":        map[string]any{"0": "can wait", "1": "this week", "2": "today", "3": "right now"},
-					"probabilities": map[string]float64{"0": 0.02, "1": 0.08, "2": 0.18, "3": 0.72},
-				},
+	service := stubService(map[string]any{
+		"model": "jev-1.13",
+		"answers": map[string]any{
+			"isBilling": map[string]any{"type": "noul", "noul": 0.97},
+			"tone": map[string]any{
+				"type": "choice", "choice": "frustrated", "confidence": 0.81,
+				"probabilities": map[string]float64{"calm": 0.04, "frustrated": 0.79, "angry": 0.17},
 			},
-			"usage": map[string]any{"input_tokens": 88, "output_tokens": 9},
-		}
+			"urgency": map[string]any{
+				"type": "score", "score": 2.6, "confidence": 0.7,
+				"legend":        map[string]any{"0": "can wait", "1": "this week", "2": "today", "3": "right now"},
+				"probabilities": map[string]float64{"0": 0.02, "1": 0.08, "2": 0.18, "3": 0.72},
+			},
+		},
+		"usage": map[string]any{"input_tokens": 88, "output_tokens": 9},
 	})
 	defer service.Close()
 
@@ -152,12 +150,10 @@ func ExampleClient_SystemOne() {
 }
 
 func ExampleClient_ListModels() {
-	service := stubService(func(map[string]any) any {
-		return map[string]any{"models": []any{
-			map[string]any{"name": "jev-1.13", "description": "general purpose", "release_date": "2026-07-01"},
-			map[string]any{"name": "jev-latest", "description": "alias for the newest jev", "release_date": "2026-07-01"},
-		}}
-	})
+	service := stubService(map[string]any{"models": []any{
+		map[string]any{"name": "jev-1.13", "description": "general purpose", "release_date": "2026-07-01"},
+		map[string]any{"name": "jev-latest", "description": "alias for the newest jev", "release_date": "2026-07-01"},
+	}})
 	defer service.Close()
 
 	client, err := typesafe.NewClient(&typesafe.ClientOptions{APIKey: "sk-example", BaseURL: service.URL})

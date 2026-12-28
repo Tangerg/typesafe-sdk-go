@@ -1,5 +1,12 @@
 package typesafe
 
+import (
+	"errors"
+	"net/http"
+)
+
+var listModelsEndpoint = endpoint{method: http.MethodGet, path: "/v1/models"}
+
 // A ModelCard describes one model available to the account.
 type ModelCard struct {
 	// Name is the identifier to put in [SystemOneRequest.Model].
@@ -34,7 +41,7 @@ func (l *ModelList) Names() []string {
 func (l *ModelList) validate() error {
 	// A null or absent list differs from an explicitly empty list.
 	if l.Models == nil {
-		return errorf("GET /v1/models: %s is not a model list, want {\"models\": [...]}: %s", l.Meta.describe(), l.Meta.Body)
+		return errors.New("carries no model list")
 	}
 	return nil
 }

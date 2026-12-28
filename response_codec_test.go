@@ -70,12 +70,12 @@ func TestConcreteAnswersEnforceTheirWireContract(t *testing.T) {
 		raw  string
 		out  any
 	}{
-		{"missing noul", `{"type":"noul"}`, new(typesafe.NoulAnswer)},
-		{"null noul", `{"type":"noul","noul":null}`, new(typesafe.NoulAnswer)},
-		{"wrong discriminant", `{"type":"choice","noul":0.5}`, new(typesafe.NoulAnswer)},
-		{"missing confidence", `{"type":"choice","choice":"a","probabilities":{"a":1}}`, new(typesafe.ChoiceAnswer)},
-		{"missing score", `{"type":"score","confidence":1,"legend":{"0":"only"},"probabilities":{"0":1}}`, new(typesafe.ScoreAnswer)},
-		{"null answer", `null`, new(typesafe.ScoreAnswer)},
+		{name: "missing noul", raw: `{"type":"noul"}`, out: new(typesafe.NoulAnswer)},
+		{name: "null noul", raw: `{"type":"noul","noul":null}`, out: new(typesafe.NoulAnswer)},
+		{name: "wrong discriminant", raw: `{"type":"choice","noul":0.5}`, out: new(typesafe.NoulAnswer)},
+		{name: "missing confidence", raw: `{"type":"choice","choice":"a","probabilities":{"a":1}}`, out: new(typesafe.ChoiceAnswer)},
+		{name: "missing score", raw: `{"type":"score","confidence":1,"legend":{"0":"only"},"probabilities":{"0":1}}`, out: new(typesafe.ScoreAnswer)},
+		{name: "null answer", raw: `null`, out: new(typesafe.ScoreAnswer)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := json.Unmarshal([]byte(test.raw), test.out); err == nil {
