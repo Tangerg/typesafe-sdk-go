@@ -12,9 +12,8 @@ import (
 // emits nothing. [ParseLevel] returns it for "off".
 const LevelOff = slog.Level(math.MaxInt32)
 
-// levelNames are the accepted level names, from most to least verbose. Reported
-// in both messages that reject one, so that a caller is told the same set
-// wherever the bad name came from.
+// levelNames lists the accepted level names, from most to least verbose, for the
+// errors that reject one.
 const levelNames = "debug, info, warn, error, off"
 
 // ParseLevel converts a level name, in any capitalization, to the level the SDK
@@ -45,16 +44,9 @@ func parseLevel(name string) (slog.Level, bool) {
 	}
 }
 
-// resolveLogger returns the logger a client should use.
-//
-// A library that logs without being asked is a nuisance, so the default is
-// silence. [EnvLogLevel] is the one exception: it exists so that a deployed
-// program can be made to explain itself without being rebuilt, and it applies
-// only when the caller supplied no logger of their own. A caller who did owns
-// its leveling, and this package will not second-guess it.
-// Every record it returns carries the SDK's identity as an attribute rather
-// than as a prefix on each message, which is the one place that fact belongs
-// and the form a handler can filter on.
+// resolveLogger returns the caller's logger, else one at the level [EnvLogLevel]
+// names, else a silent one. Every record carries the SDK's identity as an
+// attribute, which is the form a handler can filter on.
 func resolveLogger(logger *slog.Logger) (*slog.Logger, error) {
 	if logger != nil {
 		return named(logger), nil
@@ -77,8 +69,9 @@ func named(logger *slog.Logger) *slog.Logger {
 	return logger.With(slog.String("sdk", userAgent))
 }
 
-// Redact before handing attributes to a caller's handler. A LogValuer would
-// expose the original header to handlers that inspect values before resolving.
+// redactedHeader masks credentials before the header reaches a caller's handler.
+// A LogValuer would expose the original header to handlers that inspect values
+// before resolving.
 func redactedHeader(header http.Header) slog.Value {
 	attrs := make([]slog.Attr, 0, len(header))
 	for name, values := range header {
@@ -115,8 +108,8 @@ func redact(name, value string) string {
 // still a small enough fraction of it to disclose.
 const minSecretForSuffix = 8
 
-// A key keeps its last four characters only when they are a small enough
-// fraction of the secret. API keys are opaque, including any spaces.
+// redactKey masks a secret, keeping its last four characters only when they are a
+// small enough fraction of it. API keys are opaque, including any spaces.
 func redactKey(secret string) string {
 	secret = strings.TrimSpace(secret)
 	var tail string

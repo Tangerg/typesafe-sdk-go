@@ -19,9 +19,8 @@ type Meta struct {
 	Body []byte
 }
 
-// describe names a response in an error about its content. An answer this
-// package cannot read is the one case where a caller has nothing to report but
-// the identifier, so every such error carries it.
+// describe names a response in an error about its content, by the identifier the
+// service can look up.
 func (m Meta) describe() string {
 	if m.RequestID == "" {
 		return "the response"
@@ -36,9 +35,6 @@ func (m Meta) decode(out any) error {
 	return decodeJSON(m.Body, out)
 }
 
-// apiError reports a non-2xx response as the error it is. It lives here rather
-// than at the call site so that a response and the error made from it cannot
-// drift apart.
 func (m Meta) apiError() *APIError {
 	return &APIError{
 		Status:    m.Status,

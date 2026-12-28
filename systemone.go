@@ -33,10 +33,8 @@ func (r *SystemOneRequest) Validate() error {
 
 // MarshalJSON validates the encoded request and merges [SystemOneRequest.Extra].
 //
-// The fields are encoded and decoded again rather than being listed here, so
-// that the struct tags stay the only statement of what this request sends. A
-// second list would be a second owner of that fact, and the collision check
-// below would start passing keys that do collide.
+// Collisions are checked against the encoded fields, so that the struct tags stay
+// the only statement of what this request sends.
 func (r *SystemOneRequest) MarshalJSON() ([]byte, error) {
 	if r == nil {
 		return nil, errorf("a request is required")
@@ -77,8 +75,8 @@ func (r *SystemOneRequest) mergeExtra(encoded []byte) ([]byte, error) {
 	return json.Marshal(merged)
 }
 
-// This projection is decoded from the exact bytes sent, so validation cannot
-// re-run a custom marshaler or mistake a typed nil for a non-null entry.
+// A wireSystemOneRequest is decoded from the exact bytes sent, so validation
+// cannot re-run a custom marshaler or mistake a typed nil for a non-null entry.
 type wireSystemOneRequest struct {
 	State     Entry         `json:"state"`
 	Questions wireQuestions `json:"questions"`

@@ -7,8 +7,9 @@ import (
 	"io"
 )
 
-// Free-form content belongs to the caller. Decoding it must not impose
-// float64's precision or range, or accept a valid prefix of an invalid body.
+// decodeJSON decodes exactly one JSON value into out. Numbers in free-form
+// content stay [json.Number], so that decoding it does not impose float64's
+// precision or range.
 func decodeJSON(data []byte, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -26,8 +27,8 @@ func decodeJSON(data []byte, out any) error {
 	return err
 }
 
-// A proxy may return JSON without a content type, or replace it with text.
-// Both error reporting and debug logging preserve the complete body.
+// parseBody decodes a JSON body and returns any other body as text. The bytes
+// decide, because a proxy may return JSON without a content type.
 func parseBody(raw []byte) any {
 	if len(raw) == 0 {
 		return nil

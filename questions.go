@@ -218,8 +218,8 @@ func (q Questions) Validate() error {
 	return questions.validate()
 }
 
-// The encoded collection selects concrete question types without encoding any
-// Entry a second time. Each decoded question then owns its own validation.
+// wireQuestions are [Questions] already encoded, so that selecting the concrete
+// question types to validate does not encode any Entry a second time.
 type wireQuestions map[string]json.RawMessage
 
 func (q wireQuestions) validate() error {
@@ -261,8 +261,9 @@ func (q wireQuestions) validate() error {
 	return nil
 }
 
-// A noul needs nonempty instructions or a non-null criterion. Empty criteria
-// descriptions still count; empty instructions do not. Both are service rules.
+// entrySize reports the length of an entry and refuses a value the API does not
+// accept as one. Only noul instructions need the length: the service treats empty
+// ones as missing, while an empty criterion still counts.
 func entrySize(entry Entry) (int, error) {
 	switch value := entry.(type) {
 	case nil:

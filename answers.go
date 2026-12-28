@@ -34,10 +34,6 @@ type Answers map[string]Answer
 // thing to write and bury that choice at whatever default it shipped with.
 type NoulAnswer struct {
 	// Noul is the probability that the answer is yes, from zero to one.
-	//
-	// It is a probability and not a verdict, which is the point of the
-	// primitive: pick the threshold your application needs instead of
-	// accepting one the service picked for you.
 	Noul float64 `json:"noul"`
 }
 

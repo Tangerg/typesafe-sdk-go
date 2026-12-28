@@ -116,9 +116,7 @@ func (c *call) attempt(ctx context.Context, header http.Header) (Meta, error) {
 		return Meta{}, c.failed(ctx, attemptCtx, err)
 	}
 	raw, err := io.ReadAll(response.Body)
-	// The body has been read to the end or has failed; either way its Close
-	// tells the caller nothing they can act on, and the read error is the one
-	// worth reporting.
+	// The read error is the one worth reporting; Close adds nothing to it.
 	_ = response.Body.Close()
 	if err != nil {
 		return Meta{}, c.failed(ctx, attemptCtx, err)

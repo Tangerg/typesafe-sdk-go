@@ -80,9 +80,7 @@ type RequestOptions struct {
 	Header http.Header
 }
 
-// Headers this package reads or writes, spelled in [http.Header] canonical
-// form. Writing them any other way still reaches the wire canonicalized, but
-// leaves the literal here disagreeing with the one a reader greps for.
+// Headers this package reads or writes, in [http.Header] canonical form.
 const (
 	requestIDHeader  = "X-Typesafe-Request-Id"
 	retryCountHeader = "X-Typesafe-Retry-Count"
@@ -202,8 +200,8 @@ func (c *Client) SystemOne(ctx context.Context, request *SystemOneRequest, optio
 	if request == nil {
 		return nil, errorf("a request is required")
 	}
-	// Copied rather than assigned into the caller's request, which is theirs
-	// and may be reused for another call against another client.
+	// The caller may send its request again through another client, so the
+	// default model goes into a copy.
 	payload := *request
 	if payload.Model == "" {
 		payload.Model = c.defaultModel
@@ -296,12 +294,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, options 
 	return meta, nil
 }
 
-// requestHeader assembles the headers for a request.
-//
-// The caller's headers are laid down first so that the headers below can
-// overwrite them: a default header that displaced the Authorization or the
-// content type would break the request in a way that is tedious to diagnose,
-// and there is no use for that freedom worth the risk.
+// requestHeader assembles the headers for a request. A caller's header never
+// displaces one that authenticates or describes the request.
 func (c *Client) requestHeader(callHeader http.Header, body []byte) http.Header {
 	header := make(http.Header, len(c.header)+len(callHeader)+6)
 	mergeHeader(header, c.header)
@@ -321,14 +315,9 @@ func (c *Client) requestHeader(callHeader http.Header, body []byte) http.Header 
 	return header
 }
 
-// mergeHeader copies src over dst, one whole field at a time, canonicalizing
-// each name.
-//
-// Canonicalizing is what makes the overwrite in [Client.requestHeader] total. A
-// caller's header map built as a literal keeps whatever capitalization it was
-// written with, and a stray "authorization" that did not collide with the
-// canonical "Authorization" would be sent alongside it rather than replaced by
-// it, leaving the request with two.
+// mergeHeader copies src over dst, one whole field at a time. It canonicalizes
+// each name because a map literal may spell one "authorization", which would
+// otherwise be sent alongside the canonical "Authorization".
 func mergeHeader(dst, src http.Header) {
 	for name, values := range src {
 		dst[textproto.CanonicalMIMEHeaderKey(name)] = slices.Clone(values)
